@@ -1,0 +1,117 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #0a0a09;
+  --bg-surface: #121311;
+  --bg-surface-hover: #181916;
+  --bg-surface-active: #1d1e1a;
+  --border-hairline: #232321;
+  --border-strong: #353532;
+  --text-primary: #faf8f9;
+  --text-secondary: #e5e5e4;
+  --text-muted: #a6a6a1;
+  --action-primary-bg: #ece8df;
+  --action-primary-hover: #faf8f9;
+  --action-primary-fg: #040404;
+  --accent-amber: #f0c45a;
+  --accent-amber-soft: rgba(240, 196, 90, 0.11);
+  --accent-umber: #272216;
+  --danger: #e26d5c;
+  --danger-soft: rgba(226, 109, 92, 0.12);
+  --safe: #8ec79b;
+  --safe-soft: rgba(142, 199, 155, 0.1);
+}
+
+* {
+  border-radius: 0px !important;
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: 'Host Grotesk Variable', 'Host Grotesk', 'Segoe UI', system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.drag-region {
+  -webkit-app-region: drag;
+}
+
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Crisp custom scrollbars matching the obsidian palette */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-canvas);
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2b2b28;
+  border: 1px solid #0a0a09;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #40403b;
+}
+
+/* Accessible high-visibility keyboard focus */
+:focus-visible {
+  outline: 1px solid var(--accent-amber);
+  outline-offset: 1px;
+}
+
+/* Custom square checkbox */
+input[type='checkbox'].scu-check {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 15px;
+  height: 15px;
+  min-width: 15px;
+  border: 1px solid #454540;
+  background: #0a0a09;
+  cursor: pointer;
+  display: inline-grid;
+  place-content: center;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+input[type='checkbox'].scu-check:hover {
+  border-color: #ece8df;
+}
+
+input[type='checkbox'].scu-check:checked {
+  background: #ece8df;
+  border-color: #ece8df;
+}
+
+input[type='checkbox'].scu-check:checked::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  background: #040404;
+}
+
+input[type='checkbox'].scu-check:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}

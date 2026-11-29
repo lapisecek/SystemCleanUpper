@@ -1,0 +1,43 @@
+appId: com.lapisecek.systemcleanupper
+productName: SystemCleanUpper
+copyright: Copyright © 2026 lapisecek
+directories:
+  buildResources: build
+  output: dist
+files:
+  - 'out/**/*'
+  - '!node_modules/**'
+  - 'node_modules/@fontsource-variable/**'
+  - 'package.json'
+extraResources:
+  - from: resources/scripts
+    to: scripts
+    filter:
+      - '**/*'
+asar: true
+win:
+  icon: build/icon.ico
+  artifactName: '${productName}-${version}-${arch}.${ext}'
+  requestedExecutionLevel: asInvoker
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: SystemCleanUpper
+  artifactName: '${productName}-Setup-${version}-${arch}.${ext}'
+portable:
+  artifactName: '${productName}-Portable-${version}-${arch}.${ext}'
+publish:
+  provider: github
+  owner: lapisecek
+  repo: SystemCleanUpper

@@ -1,0 +1,15 @@
+node_modules/
+out/
+dist/
+.vite/
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+coverage/
+.env
+.env.local
+tmp/
+*.tmp
+*.tsbuildinfo
+
