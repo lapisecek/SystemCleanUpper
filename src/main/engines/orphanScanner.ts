@@ -412,7 +412,13 @@ export async function scanOrphanedApps(
   signal?: AbortSignal
 ): Promise<OrphanScanResult> {
   const start = Date.now()
-  onProgress?.({ channel: 'orphans', phase: 'Building installed software & active service inventory...', percent: 10 })
+  onProgress?.({
+    channel: 'orphans',
+    operation: 'scan',
+    phase: 'Building installed software & active service inventory...',
+    percent: 10,
+    cancellable: true
+  })
   const inventory = await gatherActiveInventory()
 
   const home = os.homedir()
@@ -445,9 +451,11 @@ export async function scanOrphanedApps(
     stepIdx++
     onProgress?.({
       channel: 'orphans',
+      operation: 'scan',
       phase: `Cross-referencing ${rootInfo.source}...`,
       currentPath: rootInfo.dir,
-      percent: 15 + Math.round((stepIdx / rootsToScan.length) * 55)
+      percent: 15 + Math.round((stepIdx / rootsToScan.length) * 55),
+      cancellable: true
     })
 
     if (!fs.existsSync(rootInfo.dir)) continue
@@ -512,7 +520,13 @@ export async function scanOrphanedApps(
   }
 
   // Measure associated AppData for top installed apps (fast bounded pass)
-  onProgress?.({ channel: 'orphans', phase: 'Computing combined footprints for installed apps...', percent: 75 })
+  onProgress?.({
+    channel: 'orphans',
+    operation: 'scan',
+    phase: 'Computing combined footprints for installed apps...',
+    percent: 78,
+    cancellable: true
+  })
   const appsWithData = inventory.installedApps.filter((a) => a.appDataPaths.length > 0).slice(0, 60)
   for (const app of appsWithData) {
     if (signal?.aborted) break
@@ -531,7 +545,13 @@ export async function scanOrphanedApps(
   const elevated = await isProcessElevated()
 
   if (options.includeWindowsInstaller || elevated) {
-    onProgress?.({ channel: 'orphans', phase: 'Auditing C:\\Windows\\Installer via COM API...', percent: 88 })
+    onProgress?.({
+      channel: 'orphans',
+      operation: 'scan',
+      phase: 'Auditing C:\\Windows\\Installer via COM API...',
+      percent: 90,
+      cancellable: false
+    })
     const jobRes = await runElevatedJob<{
       activeCount: number
       orphans: Array<{ name: string; path: string; sizeBytes: number; lastModified: number; daysOld: number }>

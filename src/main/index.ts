@@ -150,6 +150,8 @@ function registerIpcHandlers(): void {
     return result
   })
   ipcMain.handle('junk:clean', async (_e, payload: { targetIds: string[]; mode: DeleteMode }) => {
+    activeAbortController?.abort()
+    activeAbortController = new AbortController()
     const cfg = settingsStore.get()
     return cleanJunkTargets(
       payload.targetIds,
@@ -160,7 +162,8 @@ function registerIpcHandlers(): void {
       quarantineManager,
       auditStore,
       (p) => shell.trashItem(p),
-      emitProgress
+      emitProgress,
+      activeAbortController.signal
     )
   })
 
@@ -191,6 +194,8 @@ function registerIpcHandlers(): void {
         requiresElevation?: boolean
       }
     ) => {
+      activeAbortController?.abort()
+      activeAbortController = new AbortController()
       const cfg = settingsStore.get()
       return removePathsSafely(
         payload,
@@ -198,7 +203,9 @@ function registerIpcHandlers(): void {
         cfg.dryRun,
         quarantineManager,
         auditStore,
-        (p) => shell.trashItem(p)
+        (p) => shell.trashItem(p),
+        emitProgress,
+        activeAbortController.signal
       )
     }
   )
@@ -229,12 +236,40 @@ function registerIpcHandlers(): void {
 
   // Deep System & Hidden Sinks
   ipcMain.handle('deep:status', async (_e, opts?: { runElevatedProbes?: boolean }) => {
+    emitProgress({
+      channel: 'deep',
+      operation: 'loading',
+      phase: 'Reading DriverStore, Hibernation, Pagefile, CompactOS & WSL2 disks...',
+      cancellable: false
+    })
     return getDeepSystemStatus(opts ?? {})
   })
-  ipcMain.handle('deep:analyzeWinSxS', async () => analyzeWinSxS())
-  ipcMain.handle('deep:inspectVss', async () => inspectVssElevated())
+  ipcMain.handle('deep:analyzeWinSxS', async () => {
+    emitProgress({
+      channel: 'deep',
+      operation: 'system',
+      phase: 'Analyzing WinSxS Component Store via DISM (this can take 1–2 min)...',
+      cancellable: false
+    })
+    return analyzeWinSxS()
+  })
+  ipcMain.handle('deep:inspectVss', async () => {
+    emitProgress({
+      channel: 'deep',
+      operation: 'system',
+      phase: 'Querying Volume Shadow Copy storage & restore points...',
+      cancellable: false
+    })
+    return inspectVssElevated()
+  })
   ipcMain.handle('deep:execute', async (_e, payload: { action: string; params?: Record<string, unknown> }) => {
     const cfg = settingsStore.get()
+    emitProgress({
+      channel: 'deep',
+      operation: 'system',
+      phase: `Executing deep system action: ${payload.action}...`,
+      cancellable: false
+    })
     return executeDeepAction(payload.action, payload.params ?? {}, cfg.dryRun, auditStore)
   })
 
@@ -252,6 +287,13 @@ function registerIpcHandlers(): void {
     if (cfg.dryRun) {
       return { success: true, message: `Dry-run: would toggle NTFS compression on ${payload.folderPath}`, output: '' }
     }
+    emitProgress({
+      channel: 'disk',
+      operation: 'system',
+      phase: `${payload.uncompress ? 'Decompressing' : 'Compressing'} NTFS folder...`,
+      currentPath: payload.folderPath,
+      cancellable: false
+    })
     return compressFolderNtfs(payload.folderPath, payload.uncompress ?? false)
   })
 
@@ -291,14 +333,28 @@ function registerIpcHandlers(): void {
     const cfg = settingsStore.get()
     const home = os.homedir()
     const targets = roots.length > 0 ? roots : [path.join(home, 'Downloads'), path.join(home, 'Documents')]
-    return findEmptyFolders(targets, cfg.exclusions, activeAbortController.signal)
+    return findEmptyFolders(targets, cfg.exclusions, activeAbortController.signal, emitProgress)
   })
-  ipcMain.handle('hunters:brokenShortcuts', async (_e, roots?: string[]) => findBrokenShortcuts(roots))
+  ipcMain.handle('hunters:brokenShortcuts', async (_e, roots?: string[]) => {
+    emitProgress({
+      channel: 'hunters',
+      operation: 'scan',
+      phase: 'Checking Desktop & Start Menu shortcuts...',
+      cancellable: false
+    })
+    return findBrokenShortcuts(roots)
+  })
 
   // Quarantine Vault & Audit Logs
   ipcMain.handle('quarantine:list', () => quarantineManager.list())
   ipcMain.handle('quarantine:vaultPath', () => quarantineManager.getVaultPath())
   ipcMain.handle('quarantine:restore', async (_e, id: string) => {
+    emitProgress({
+      channel: 'quarantine',
+      operation: 'restore',
+      phase: 'Restoring item from Quarantine Vault...',
+      cancellable: false
+    })
     const res = await quarantineManager.restore(id)
     if (res.success) {
       auditStore.append({
@@ -314,9 +370,19 @@ function registerIpcHandlers(): void {
     }
     return res
   })
-  ipcMain.handle('quarantine:purge', async (_e, id: string) => quarantineManager.purge(id))
-  ipcMain.handle('quarantine:purgeExpired', async (_e, days: number) => quarantineManager.purgeExpired(days))
-  ipcMain.handle('quarantine:purgeAll', async () => quarantineManager.purgeAll())
+  ipcMain.handle('quarantine:purge', async (_e, id: string) => {
+    emitProgress({
+      channel: 'quarantine',
+      operation: 'delete',
+      phase: 'Permanently purging item from Quarantine Vault...',
+      cancellable: false
+    })
+    return quarantineManager.purge(id)
+  })
+  ipcMain.handle('quarantine:purgeExpired', async (_e, days: number) =>
+    quarantineManager.purgeExpired(days, emitProgress)
+  )
+  ipcMain.handle('quarantine:purgeAll', async () => quarantineManager.purgeAll(emitProgress))
 
   ipcMain.handle('audit:list', () => auditStore.list())
   ipcMain.handle('audit:clear', () => {

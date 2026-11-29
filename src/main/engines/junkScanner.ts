@@ -943,11 +943,14 @@ export async function scanJunkTargets(
     const def = catalog[i]
     onProgress?.({
       channel: 'junk',
+      operation: 'scan',
       phase: `Scanning ${def.name}`,
       currentPath: def.id,
       bytesFound: runningBytes,
       filesScanned: runningFiles,
-      percent: Math.round(((i + 1) / catalog.length) * 100)
+      itemsTotal: catalog.length,
+      percent: Math.round(((i + 1) / catalog.length) * 100),
+      cancellable: true
     })
 
     if (def.specialAction === 'recycle-bin') {
@@ -1072,7 +1075,8 @@ export async function cleanJunkTargets(
   quarantine: QuarantineManager,
   auditStore: AuditLogStore,
   trashFn?: (p: string) => Promise<void>,
-  onProgress?: (ev: ProgressEvent) => void
+  onProgress?: (ev: ProgressEvent) => void,
+  signal?: AbortSignal
 ): Promise<CleanOperationResult> {
   const start = Date.now()
   const catalog = buildJunkTargetCatalog(includeBrowserCookies)
@@ -1084,14 +1088,44 @@ export async function cleanJunkTargets(
   let itemsSkipped = 0
   let itemsFailed = 0
 
+  const opType: ProgressEvent['operation'] =
+    mode === 'quarantine' ? 'quarantine' : mode === 'recycle' ? 'recycle' : 'delete'
+  const verb = dryRun
+    ? 'Simulating'
+    : mode === 'quarantine'
+      ? 'Quarantining'
+      : mode === 'recycle'
+        ? 'Recycling'
+        : 'Deleting'
+
+  const totalTargets = Math.max(1, selectedDefs.length)
+  onProgress?.({
+    channel: 'clean',
+    operation: opType,
+    phase: `${verb} ${selectedDefs.length} selected target(s)...`,
+    bytesFound: 0,
+    filesScanned: 0,
+    itemsTotal: totalTargets,
+    percent: 2,
+    cancellable: true
+  })
+
   for (let i = 0; i < selectedDefs.length; i++) {
+    if (signal?.aborted) break
     const def = selectedDefs[i]
+    const basePct = Math.round((i / totalTargets) * 100)
+    const spanPct = Math.max(1, Math.round(100 / totalTargets))
+
     onProgress?.({
       channel: 'clean',
-      phase: `Cleaning ${def.name}`,
+      operation: opType,
+      phase: `${verb} ${def.name} (${i + 1}/${totalTargets})`,
       currentPath: def.name,
       bytesFound: bytesReclaimed,
-      percent: Math.round(((i + 1) / Math.max(1, selectedDefs.length)) * 100)
+      filesScanned: itemsProcessed,
+      itemsTotal: totalTargets,
+      percent: Math.max(2, basePct),
+      cancellable: true
     })
 
     if (def.specialAction === 'recycle-bin') {
@@ -1184,14 +1218,19 @@ export async function cleanJunkTargets(
     }
 
     const paths = def.resolvePaths()
-    for (const p of paths) {
+    for (let pIdx = 0; pIdx < paths.length; pIdx++) {
+      if (signal?.aborted) break
+      const p = paths[pIdx]
+      const subPct = Math.min(99, Math.max(2, basePct + Math.round(((pIdx + 0.5) / Math.max(1, paths.length)) * spanPct)))
+
       if (def.fileNamePrefix) {
         try {
           const entries = await fsp.readdir(toLongPath(p), { withFileTypes: true })
           for (const entry of entries) {
+            if (signal?.aborted) break
             if (!entry.isFile() || !entry.name.toLowerCase().startsWith(def.fileNamePrefix.toLowerCase())) continue
             const child = path.win32.join(p, entry.name)
-            const r = await safeDeletePermanent(child, exclusions, { dryRun })
+            const r = await safeDeletePermanent(child, exclusions, { dryRun, signal })
             bytesReclaimed += r.bytesFreed
             if (r.status === 'cleaned' || r.status === 'dry-run') itemsProcessed++
             else if (r.status === 'skipped') itemsSkipped++
@@ -1215,7 +1254,7 @@ export async function cleanJunkTargets(
         else itemsFailed++
         details.push({ path: p, status: qRes.status, bytesFreed: qRes.bytesFreed, message: qRes.message })
       } else if (mode === 'recycle' && trashFn && !dryRun) {
-        const m = await safeMeasurePath(p, { exclusions })
+        const m = await safeMeasurePath(p, { exclusions, signal })
         try {
           await trashFn(p)
           bytesReclaimed += m.sizeBytes
@@ -1230,14 +1269,34 @@ export async function cleanJunkTargets(
         try {
           const st = await fsp.lstat(toLongPath(p))
           if (st.isFile()) {
-            const r = await safeDeletePermanent(p, exclusions, { dryRun })
+            const r = await safeDeletePermanent(p, exclusions, { dryRun, signal })
             bytesReclaimed += r.bytesFreed
             if (r.status === 'cleaned' || r.status === 'dry-run') itemsProcessed++
             else if (r.status === 'skipped') itemsSkipped++
             else itemsFailed++
             details.push({ path: p, status: r.status, bytesFreed: r.bytesFreed, message: r.message })
           } else {
-            const res = await safeEmptyDirectoryContents(p, exclusions, { dryRun })
+            let liveSubBytes = 0
+            let liveSubFiles = 0
+            const res = await safeEmptyDirectoryContents(p, exclusions, {
+              dryRun,
+              signal,
+              onProgress: (tick) => {
+                liveSubBytes += tick.bytesFreedDelta
+                liveSubFiles += tick.filesDelta
+                onProgress?.({
+                  channel: 'clean',
+                  operation: opType,
+                  phase: `${verb} ${def.name} (${i + 1}/${totalTargets})`,
+                  currentPath: tick.currentPath,
+                  bytesFound: bytesReclaimed + liveSubBytes,
+                  filesScanned: itemsProcessed + liveSubFiles,
+                  itemsTotal: totalTargets,
+                  percent: subPct,
+                  cancellable: true
+                })
+              }
+            })
             bytesReclaimed += res.bytesFreed
             itemsProcessed += res.filesRemoved
             itemsSkipped += res.skippedCount
@@ -1258,6 +1317,18 @@ export async function cleanJunkTargets(
         }
       }
     }
+
+    onProgress?.({
+      channel: 'clean',
+      operation: opType,
+      phase: `${verb} ${def.name} (${i + 1}/${totalTargets})`,
+      currentPath: def.name,
+      bytesFound: bytesReclaimed,
+      filesScanned: itemsProcessed,
+      itemsTotal: totalTargets,
+      percent: Math.round(((i + 1) / totalTargets) * 100),
+      cancellable: true
+    })
   }
 
   const durationMs = Date.now() - start

@@ -19,7 +19,7 @@ export const Button: React.FC<ButtonProps> = ({
   ...rest
 }) => {
   const base =
-    'inline-flex items-center justify-center gap-2 font-medium tracking-[-0.01em] transition-colors cursor-pointer select-none disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap'
+    'inline-flex items-center justify-center gap-2 font-medium tracking-[-0.01em] rounded-[6px] transition-colors cursor-pointer select-none disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap'
   const sizes = {
     sm: 'h-7 px-2.5 text-[12px]',
     md: 'h-9 px-4 text-[13px]',
@@ -51,7 +51,7 @@ export const SurfaceCard: React.FC<{
   highlighted?: boolean
 }> = ({ children, className = '', highlighted = false }) => (
   <div
-    className={`bg-[#121311] border ${
+    className={`bg-[#121311] rounded-[8px] overflow-hidden border ${
       highlighted ? 'border-[#3d3522]' : 'border-[#232321]'
     } ${className}`}
   >
@@ -86,11 +86,11 @@ export const RiskBadge: React.FC<{ risk: RiskTier; elevated?: boolean }> = ({ ri
   }
   return (
     <span className="inline-flex items-center gap-1.5">
-      <span className={`px-1.5 py-0.5 text-[11px] font-medium border uppercase tracking-wider ${styles[risk]}`}>
+      <span className={`px-1.5 py-0.5 text-[11px] font-medium border rounded-[4px] uppercase tracking-wider ${styles[risk]}`}>
         {labels[risk]}
       </span>
       {elevated && (
-        <span className="px-1.5 py-0.5 text-[11px] font-medium border border-[#353532] bg-[#171815] text-[#d6d6d5] uppercase tracking-wider">
+        <span className="px-1.5 py-0.5 text-[11px] font-medium border rounded-[4px] border-[#353532] bg-[#171815] text-[#d6d6d5] uppercase tracking-wider">
           Admin
         </span>
       )}
@@ -103,7 +103,7 @@ export const SegmentedTabs: React.FC<{
   activeId: string
   onChange: (id: string) => void
 }> = ({ tabs, activeId, onChange }) => (
-  <div className="inline-flex flex-wrap border border-[#232321] bg-[#0e0f0d]">
+  <div className="inline-flex flex-wrap border border-[#232321] bg-[#0e0f0d] rounded-[6px] overflow-hidden">
     {tabs.map((t) => {
       const active = t.id === activeId
       return (
@@ -119,7 +119,7 @@ export const SegmentedTabs: React.FC<{
           <span>{t.label}</span>
           {typeof t.count === 'number' && (
             <span
-              className={`text-[11px] tabular-nums px-1.5 py-0.25 ${
+              className={`text-[11px] tabular-nums px-1.5 py-0.25 rounded-[4px] ${
                 active ? 'bg-[#272216] text-[#f0c45a]' : 'bg-[#191a17] text-[#a6a6a1]'
               }`}
             >
@@ -143,7 +143,7 @@ export const ModeSelector: React.FC<{
     ...(allowPermanent ? [{ id: 'permanent' as DeleteMode, label: 'Permanent' }] : [])
   ]
   return (
-    <div className="inline-flex shrink-0 border border-[#32322f] bg-[#0a0a09]">
+    <div className="inline-flex shrink-0 border border-[#32322f] bg-[#0a0a09] rounded-[6px] overflow-hidden">
       {opts.map((o) => (
         <button
           key={o.id}
@@ -162,44 +162,219 @@ export const ModeSelector: React.FC<{
   )
 }
 
+function getOperationMeta(op?: ProgressEvent['operation']): { label: string; toneClass: string; barClass: string } {
+  switch (op) {
+    case 'delete':
+      return {
+        label: 'Deleting',
+        toneClass: 'text-[#f29182] bg-[#1c1110] border-[#4d2722]',
+        barClass: 'bg-[#f0c45a]'
+      }
+    case 'quarantine':
+      return {
+        label: 'Quarantining',
+        toneClass: 'text-[#f0c45a] bg-[#272216] border-[#4d3f1d]',
+        barClass: 'bg-[#f0c45a]'
+      }
+    case 'recycle':
+      return {
+        label: 'Recycling',
+        toneClass: 'text-[#f0c45a] bg-[#272216] border-[#4d3f1d]',
+        barClass: 'bg-[#f0c45a]'
+      }
+    case 'restore':
+      return {
+        label: 'Restoring',
+        toneClass: 'text-[#8ec79b] bg-[#121c15] border-[#26382b]',
+        barClass: 'bg-[#8ec79b]'
+      }
+    case 'system':
+      return {
+        label: 'System',
+        toneClass: 'text-[#f0c45a] bg-[#272216] border-[#4d3f1d]',
+        barClass: 'bg-[#f0c45a]'
+      }
+    case 'loading':
+      return {
+        label: 'Loading',
+        toneClass: 'text-[#d6d6d5] bg-[#171815] border-[#2f2f2c]',
+        barClass: 'bg-[#ece8df]'
+      }
+    default:
+      return {
+        label: 'Scanning',
+        toneClass: 'text-[#f0c45a] bg-[#272216] border-[#4d3f1d]',
+        barClass: 'bg-[#f0c45a]'
+      }
+  }
+}
+
+export const GlobalActivityBar: React.FC<{
+  progress: ProgressEvent
+  onCancel?: () => void
+}> = ({ progress, onCancel }) => {
+  const meta = getOperationMeta(progress.operation)
+  const isDeterminate = typeof progress.percent === 'number' && Number.isFinite(progress.percent)
+  const clampedPct = isDeterminate ? Math.min(100, Math.max(1, Math.round(progress.percent!))) : 0
+  const isDeletion =
+    progress.operation === 'delete' || progress.operation === 'quarantine' || progress.operation === 'recycle'
+
+  return (
+    <div className="shrink-0 bg-[#121311] border-b border-[#2b2922] px-6 py-2.5">
+      <div className="max-w-[1260px] mx-auto space-y-2">
+        <div className="flex items-center justify-between gap-4">
+          <div className="min-w-0 flex items-center gap-2.5 flex-1">
+            <Loader2 className="w-3.5 h-3.5 text-[#f0c45a] animate-spin shrink-0" />
+            <span
+              className={`px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider border rounded-[4px] shrink-0 ${meta.toneClass}`}
+            >
+              {meta.label}
+            </span>
+            <span className="text-[13px] font-medium text-[#faf8f9] truncate">{progress.phase}</span>
+            {progress.currentPath && (
+              <span className="hidden xl:inline text-[11px] font-mono text-[#8a8a85] truncate max-w-[380px]">
+                {progress.currentPath}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-3.5 shrink-0 text-[12px] tabular-nums">
+            {typeof progress.bytesFound === 'number' && progress.bytesFound > 0 && (
+              <span className="text-[#e5e5e4]">
+                {isDeletion ? 'Freed ' : 'Found '}
+                <strong className="font-medium text-[#f0c45a]">{formatBytes(progress.bytesFound)}</strong>
+                {typeof progress.bytesTotal === 'number' && progress.bytesTotal > 0 && (
+                  <span className="text-[#8a8a85]"> / {formatBytes(progress.bytesTotal)}</span>
+                )}
+              </span>
+            )}
+            {typeof progress.filesScanned === 'number' && progress.filesScanned > 0 && (
+              <span className="text-[#a6a6a1]">
+                {formatCount(progress.filesScanned)} {isDeletion ? 'removed' : 'items'}
+              </span>
+            )}
+            {isDeterminate && (
+              <span className="text-[#faf8f9] font-medium w-9 text-right">{clampedPct}%</span>
+            )}
+            {progress.cancellable && onCancel && (
+              <Button variant="secondary" size="sm" onClick={onCancel}>
+                Cancel
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {/* Sleek minimalist progress track (determinate OR sliding indeterminate) */}
+        <div className="h-[3px] w-full bg-[#222320] rounded-full overflow-hidden">
+          {isDeterminate ? (
+            <div
+              className={`h-full rounded-full transition-all duration-150 ${meta.barClass}`}
+              style={{ width: `${clampedPct}%` }}
+            />
+          ) : (
+            <div className={`h-full rounded-full scu-indeterminate-bar ${meta.barClass}`} />
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export const ProgressBanner: React.FC<{
   progress: ProgressEvent
   onCancel?: () => void
-}> = ({ progress, onCancel }) => (
-  <div className="bg-[#121311] border border-[#3d3522] px-4 py-3 flex items-center justify-between gap-4">
-    <div className="min-w-0 flex-1">
-      <div className="flex items-center gap-2.5">
-        <Loader2 className="w-4 h-4 text-[#f0c45a] animate-spin shrink-0" />
-        <span className="text-[13px] font-medium text-[#faf8f9]">{progress.phase}</span>
-        {typeof progress.percent === 'number' && (
-          <span className="text-[12px] text-[#f0c45a] tabular-nums">{progress.percent}%</span>
-        )}
-      </div>
-      <div className="mt-1.5 flex items-center gap-4 text-[12px] text-[#a6a6a1] tabular-nums">
-        {typeof progress.bytesFound === 'number' && progress.bytesFound > 0 && (
-          <span>Found: {formatBytes(progress.bytesFound)}</span>
-        )}
-        {typeof progress.filesScanned === 'number' && progress.filesScanned > 0 && (
-          <span>Scanned: {formatCount(progress.filesScanned)} items</span>
-        )}
-        {progress.currentPath && (
-          <span className="truncate max-w-[520px] font-mono text-[11px] text-[#8a8a85]">{progress.currentPath}</span>
-        )}
-      </div>
-      {typeof progress.percent === 'number' && (
-        <div className="mt-2 h-[2px] w-full bg-[#232321]">
-          <div
-            className="h-full bg-[#f0c45a] transition-all duration-150"
-            style={{ width: `${Math.min(100, Math.max(2, progress.percent))}%` }}
-          />
+}> = ({ progress, onCancel }) => {
+  const meta = getOperationMeta(progress.operation)
+  const isDeterminate = typeof progress.percent === 'number' && Number.isFinite(progress.percent)
+  const clampedPct = isDeterminate ? Math.min(100, Math.max(1, Math.round(progress.percent!))) : 0
+  const isDeletion =
+    progress.operation === 'delete' || progress.operation === 'quarantine' || progress.operation === 'recycle'
+
+  return (
+    <div className="bg-[#121311] border border-[#3d3522] rounded-[8px] px-4 py-3 flex items-center justify-between gap-4">
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2.5">
+          <Loader2 className="w-4 h-4 text-[#f0c45a] animate-spin shrink-0" />
+          <span
+            className={`px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider border rounded-[4px] shrink-0 ${meta.toneClass}`}
+          >
+            {meta.label}
+          </span>
+          <span className="text-[13px] font-medium text-[#faf8f9] truncate">{progress.phase}</span>
+          {isDeterminate && (
+            <span className="text-[12px] text-[#f0c45a] tabular-nums ml-auto">{clampedPct}%</span>
+          )}
         </div>
+        <div className="mt-1.5 flex items-center gap-4 text-[12px] text-[#a6a6a1] tabular-nums">
+          {typeof progress.bytesFound === 'number' && progress.bytesFound > 0 && (
+            <span>
+              {isDeletion ? 'Reclaimed: ' : 'Found: '}
+              {formatBytes(progress.bytesFound)}
+            </span>
+          )}
+          {typeof progress.filesScanned === 'number' && progress.filesScanned > 0 && (
+            <span>
+              {isDeletion ? 'Processed: ' : 'Scanned: '}
+              {formatCount(progress.filesScanned)} items
+            </span>
+          )}
+          {progress.currentPath && (
+            <span className="truncate max-w-[520px] font-mono text-[11px] text-[#8a8a85]">{progress.currentPath}</span>
+          )}
+        </div>
+        <div className="mt-2 h-[3px] w-full bg-[#232321] rounded-full overflow-hidden">
+          {isDeterminate ? (
+            <div
+              className={`h-full rounded-full transition-all duration-150 ${meta.barClass}`}
+              style={{ width: `${clampedPct}%` }}
+            />
+          ) : (
+            <div className={`h-full rounded-full scu-indeterminate-bar ${meta.barClass}`} />
+          )}
+        </div>
+      </div>
+      {progress.cancellable !== false && onCancel && (
+        <Button variant="secondary" size="sm" onClick={onCancel}>
+          Cancel
+        </Button>
       )}
     </div>
-    {onCancel && (
-      <Button variant="secondary" size="sm" onClick={onCancel}>
-        Cancel
-      </Button>
-    )}
+  )
+}
+
+export const SkeletonLine: React.FC<{ className?: string }> = ({ className = 'h-4 w-32' }) => (
+  <div className={`scu-skeleton ${className}`} />
+)
+
+export const LoadingPlaceholderCard: React.FC<{
+  title: string
+  subtitle?: string
+  rows?: number
+}> = ({ title, subtitle, rows = 5 }) => (
+  <div className="bg-[#121311] border border-[#232321] rounded-[8px] overflow-hidden">
+    <div className="px-5 py-4 border-b border-[#1d1e1b] flex items-center justify-between gap-4">
+      <div className="flex items-center gap-2.5">
+        <Loader2 className="w-4 h-4 text-[#f0c45a] animate-spin shrink-0" />
+        <div>
+          <div className="text-[13px] font-medium text-[#faf8f9]">{title}</div>
+          {subtitle && <div className="text-[12px] text-[#a6a6a1] mt-0.5">{subtitle}</div>}
+        </div>
+      </div>
+      <div className="w-24 h-[3px] bg-[#222320] rounded-full overflow-hidden">
+        <div className="h-full rounded-full bg-[#f0c45a] scu-indeterminate-bar" />
+      </div>
+    </div>
+    <div className="divide-y divide-[#1a1b18]">
+      {Array.from({ length: rows }).map((_, i) => (
+        <div key={i} className="px-5 py-3.5 flex items-center justify-between gap-6">
+          <div className="space-y-2 flex-1">
+            <SkeletonLine className={`h-3.5 ${i % 2 === 0 ? 'w-52' : 'w-40'}`} />
+            <SkeletonLine className={`h-2.5 ${i % 2 === 0 ? 'w-80' : 'w-64'}`} />
+          </div>
+          <SkeletonLine className="h-4 w-16 shrink-0" />
+        </div>
+      ))}
+    </div>
   </div>
 )
 
@@ -209,8 +384,8 @@ export const EmptyState: React.FC<{
   description: string
   action?: React.ReactNode
 }> = ({ icon, title, description, action }) => (
-  <div className="bg-[#121311] border border-[#232321] py-14 px-6 flex flex-col items-center justify-center text-center">
-    <div className="w-10 h-10 border border-[#2a2a27] bg-[#0e0f0d] flex items-center justify-center text-[#a6a6a1] mb-4">
+  <div className="bg-[#121311] border border-[#232321] rounded-[8px] py-14 px-6 flex flex-col items-center justify-center text-center">
+    <div className="w-10 h-10 border border-[#2a2a27] rounded-[8px] bg-[#0e0f0d] flex items-center justify-center text-[#a6a6a1] mb-4">
       {icon}
     </div>
     <h3 className="text-[15px] font-medium text-[#faf8f9]">{title}</h3>
@@ -232,22 +407,18 @@ export const ConfirmModal: React.FC<{
   state: ConfirmDialogState | null
   onClose: () => void
 }> = ({ state, onClose }) => {
-  const [busy, setBusy] = React.useState(false)
   if (!state) return null
 
-  const handleConfirm = async (): Promise<void> => {
-    setBusy(true)
-    try {
-      await state.onConfirm()
-    } finally {
-      setBusy(false)
-      onClose()
-    }
+  const handleConfirm = (): void => {
+    const action = state.onConfirm
+    // Close modal immediately so the global live deletion/cleanup progress bar is unobstructed
+    onClose()
+    Promise.resolve(action()).catch(() => {})
   }
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-6">
-      <div className="bg-[#121311] border border-[#353532] w-full max-w-[520px] shadow-2xl">
+      <div className="bg-[#121311] border border-[#353532] rounded-[10px] overflow-hidden w-full max-w-[520px] shadow-2xl">
         <div className="px-5 py-4 border-b border-[#232321] flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             {state.danger ? (
@@ -259,8 +430,7 @@ export const ConfirmModal: React.FC<{
           </div>
           <button
             onClick={onClose}
-            disabled={busy}
-            className="text-[#a6a6a1] hover:text-[#faf8f9] p-1 cursor-pointer"
+            className="text-[#a6a6a1] hover:text-[#faf8f9] p-1 rounded-[4px] cursor-pointer"
             aria-label="Close modal"
           >
             <X className="w-4 h-4" />
@@ -270,7 +440,7 @@ export const ConfirmModal: React.FC<{
         <div className="px-5 py-4 space-y-3">
           <p className="text-[13px] text-[#e5e5e4] leading-relaxed">{state.description}</p>
           {state.details && state.details.length > 0 && (
-            <div className="bg-[#0a0a09] border border-[#232321] p-3 max-h-[160px] overflow-y-auto space-y-1">
+            <div className="bg-[#0a0a09] border border-[#232321] rounded-[6px] p-3 max-h-[160px] overflow-y-auto space-y-1">
               {state.details.map((line, i) => (
                 <div key={i} className="text-[12px] text-[#a6a6a1] font-mono truncate">
                   {line}
@@ -281,10 +451,10 @@ export const ConfirmModal: React.FC<{
         </div>
 
         <div className="px-5 py-3.5 border-t border-[#232321] flex items-center justify-end gap-2.5 bg-[#0e0f0d]">
-          <Button variant="secondary" onClick={onClose} disabled={busy}>
+          <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant={state.danger ? 'danger' : 'primary'} onClick={handleConfirm} loading={busy}>
+          <Button variant={state.danger ? 'danger' : 'primary'} onClick={handleConfirm}>
             {state.confirmLabel}
           </Button>
         </div>
@@ -310,7 +480,7 @@ export const ToastStack: React.FC<{
       {toasts.map((t) => (
         <div
           key={t.id}
-          className={`bg-[#121311] border px-4 py-3 flex items-start gap-3 shadow-xl ${
+          className={`bg-[#121311] border rounded-[8px] px-4 py-3 flex items-start gap-3 shadow-xl ${
             t.tone === 'error'
               ? 'border-[#6e322a]'
               : t.tone === 'warning'

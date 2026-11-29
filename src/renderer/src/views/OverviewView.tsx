@@ -21,37 +21,35 @@ import type {
   SystemOverview
 } from '@shared/types'
 import { formatBytes, formatCount, formatDateTime, formatDuration } from '@shared/format'
-import { Button, ProgressBanner, SectionHeader, SurfaceCard } from '../components/UiPrimitives'
+import { Button, SectionHeader, SkeletonLine, SurfaceCard } from '../components/UiPrimitives'
 
 interface OverviewViewProps {
   overview: SystemOverview | null
+  initialLoading: boolean
   junkResult: JunkScanResult | null
   orphanResult: OrphanScanResult | null
   deepStatus: DeepSystemStatus | null
   recentLogs: AuditLogEntry[]
   scanning: boolean
-  progress: ProgressEvent | null
   dryRun: boolean
   onRunSmartAudit: () => void
   onSmartCleanSafe: () => void
   onRefreshOverview: () => void
-  onCancelScan: () => void
   onNavigate: (section: NavSection) => void
 }
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
   overview,
+  initialLoading,
   junkResult,
   orphanResult,
   deepStatus,
   recentLogs,
   scanning,
-  progress,
   dryRun,
   onRunSmartAudit,
   onSmartCleanSafe,
   onRefreshOverview,
-  onCancelScan,
   onNavigate
 }) => {
   const safeJunkBytes = junkResult?.safeBytes ?? 0
@@ -100,9 +98,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         }
       />
 
-      {scanning && progress && <ProgressBanner progress={progress} onCancel={onCancelScan} />}
-
-      {/* 3-Column Primary Telemetry Cards — directly inspired by reference architectural card grid */}
+      {/* 3-Column Primary Telemetry Cards */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <SurfaceCard highlighted className="flex flex-col justify-between">
           <div className="p-5">
@@ -233,6 +229,21 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             (overview?.drives.length ?? 0) > 1 ? 'md:grid-cols-2' : ''
           }`}
         >
+          {initialLoading && !overview && (
+            <SurfaceCard className="p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <SkeletonLine className="w-9 h-9 rounded-[6px]" />
+                  <div className="space-y-1.5">
+                    <SkeletonLine className="h-4 w-32" />
+                    <SkeletonLine className="h-3 w-44" />
+                  </div>
+                </div>
+                <SkeletonLine className="h-6 w-20" />
+              </div>
+              <SkeletonLine className="h-2 w-full rounded-full" />
+            </SurfaceCard>
+          )}
           {(overview?.drives ?? []).map((drive) => {
             const critical = drive.usedPercent >= 88
             return (
@@ -240,7 +251,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 <div className="flex items-start justify-between gap-4">
                   <div className="flex items-center gap-3">
                     <div
-                      className={`w-9 h-9 border flex items-center justify-center font-medium text-[14px] ${
+                      className={`w-9 h-9 border rounded-[6px] flex items-center justify-center font-medium text-[14px] ${
                         critical
                           ? 'border-[#5b4b24] bg-[#272216] text-[#f0c45a]'
                           : 'border-[#2d2d2a] bg-[#0e0f0d] text-[#faf8f9]'
@@ -251,7 +262,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     <div>
                       <div className="text-[14px] font-medium text-[#faf8f9] flex items-center gap-2">
                         <span>{drive.label}</span>
-                        <span className="text-[11px] text-[#a6a6a1] border border-[#262623] px-1.5 py-0.25 uppercase">
+                        <span className="text-[11px] text-[#a6a6a1] border border-[#262623] rounded-[4px] px-1.5 py-0.25 uppercase">
                           {drive.mediaType !== 'Unknown' ? drive.mediaType : drive.fileSystem}
                         </span>
                       </div>
@@ -268,9 +279,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   </div>
                 </div>
 
-                <div className="mt-4 h-2 w-full bg-[#1b1c19] border border-[#232321]">
+                <div className="mt-4 h-2 w-full bg-[#1b1c19] border border-[#232321] rounded-full overflow-hidden">
                   <div
-                    className={`h-full transition-all duration-300 ${critical ? 'bg-[#f0c45a]' : 'bg-[#ece8df]'}`}
+                    className={`h-full rounded-full transition-all duration-300 ${critical ? 'bg-[#f0c45a]' : 'bg-[#ece8df]'}`}
                     style={{ width: `${Math.min(100, drive.usedPercent)}%` }}
                   />
                 </div>
@@ -322,7 +333,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     <div className="text-[#faf8f9] font-medium truncate">
                       {log.action}
                       {log.dryRun && (
-                        <span className="ml-2 text-[10px] uppercase tracking-wider px-1.5 py-0.5 bg-[#272216] text-[#f0c45a] border border-[#453a1d]">
+                        <span className="ml-2 text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded-[4px] bg-[#272216] text-[#f0c45a] border border-[#453a1d]">
                           Dry Run
                         </span>
                       )}

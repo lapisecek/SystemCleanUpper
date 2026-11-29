@@ -330,14 +330,25 @@ export async function safeMeasurePath(
   return result
 }
 
+export interface DeleteProgressTick {
+  currentPath: string
+  bytesFreedDelta: number
+  filesDelta: number
+}
+
 export async function safeDeletePermanent(
   targetPath: string,
   exclusions: string[] = [],
-  options: { allowWindowsInstallerFiles?: boolean; dryRun?: boolean } = {}
-): Promise<{ status: 'cleaned' | 'skipped' | 'failed' | 'dry-run'; bytesFreed: number; message?: string }> {
+  options: {
+    allowWindowsInstallerFiles?: boolean
+    dryRun?: boolean
+    signal?: AbortSignal
+    onProgress?: (tick: DeleteProgressTick) => void
+  } = {}
+): Promise<{ status: 'cleaned' | 'skipped' | 'failed' | 'dry-run'; bytesFreed: number; filesRemoved: number; message?: string }> {
   const check = validateDeletionPath(targetPath, exclusions, options)
   if (!check.allowed) {
-    return { status: 'skipped', bytesFreed: 0, message: check.reason }
+    return { status: 'skipped', bytesFreed: 0, filesRemoved: 0, message: check.reason }
   }
 
   const longPath = toLongPath(check.normalizedPath)
@@ -346,42 +357,74 @@ export async function safeDeletePermanent(
     stat = await fsp.lstat(longPath)
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code
-    if (code === 'ENOENT') return { status: 'skipped', bytesFreed: 0, message: 'Path no longer exists.' }
-    return { status: 'failed', bytesFreed: 0, message: (err as Error).message }
+    if (code === 'ENOENT') return { status: 'skipped', bytesFreed: 0, filesRemoved: 0, message: 'Path no longer exists.' }
+    return { status: 'failed', bytesFreed: 0, filesRemoved: 0, message: (err as Error).message }
   }
 
   if (stat.isSymbolicLink()) {
-    return { status: 'skipped', bytesFreed: 0, message: 'Skipped NTFS symlink/junction for safety.' }
+    return { status: 'skipped', bytesFreed: 0, filesRemoved: 0, message: 'Skipped NTFS symlink/junction for safety.' }
   }
 
-  const measured = stat.isDirectory()
-    ? await safeMeasurePath(check.normalizedPath, { exclusions })
-    : { sizeBytes: stat.size, fileCount: 1, dirCount: 0, lockedCount: 0, latestMtimeMs: stat.mtimeMs }
-
   if (options.dryRun) {
-    return { status: 'dry-run', bytesFreed: measured.sizeBytes, message: 'Dry run simulation (no changes made).' }
+    const measured = stat.isDirectory()
+      ? await safeMeasurePath(check.normalizedPath, { exclusions, signal: options.signal })
+      : { sizeBytes: stat.size, fileCount: 1, dirCount: 0, lockedCount: 0, latestMtimeMs: stat.mtimeMs }
+    options.onProgress?.({
+      currentPath: check.normalizedPath,
+      bytesFreedDelta: measured.sizeBytes,
+      filesDelta: Math.max(1, measured.fileCount)
+    })
+    return {
+      status: 'dry-run',
+      bytesFreed: measured.sizeBytes,
+      filesRemoved: Math.max(1, measured.fileCount),
+      message: 'Dry run simulation (no changes made).'
+    }
   }
 
   if (stat.isFile()) {
     try {
       await fsp.unlink(longPath)
-      return { status: 'cleaned', bytesFreed: stat.size }
+      options.onProgress?.({ currentPath: check.normalizedPath, bytesFreedDelta: stat.size, filesDelta: 1 })
+      return { status: 'cleaned', bytesFreed: stat.size, filesRemoved: 1 }
     } catch (err) {
-      // Try clearing read-only attribute once before failing
       try {
         await fsp.chmod(longPath, 0o666)
         await fsp.unlink(longPath)
-        return { status: 'cleaned', bytesFreed: stat.size }
+        options.onProgress?.({ currentPath: check.normalizedPath, bytesFreedDelta: stat.size, filesDelta: 1 })
+        return { status: 'cleaned', bytesFreed: stat.size, filesRemoved: 1 }
       } catch {
-        return { status: 'failed', bytesFreed: 0, message: (err as Error).message }
+        return { status: 'failed', bytesFreed: 0, filesRemoved: 0, message: (err as Error).message }
       }
     }
   }
 
-  // Recursive best-effort directory delete (keeps running past locked files, skips symlinks/exclusions)
+  // Recursive best-effort directory delete with throttled live progress streaming
   let freed = 0
+  let filesRemoved = 0
   let failedAny = false
+  let pendingBytes = 0
+  let pendingFiles = 0
+  let lastEmitAt = 0
+
+  const flushProgress = (curPath: string, force = false): void => {
+    if (!options.onProgress) return
+    const now = Date.now()
+    if (!force && now - lastEmitAt < 90) return
+    if (pendingBytes > 0 || pendingFiles > 0 || force) {
+      options.onProgress({
+        currentPath: curPath,
+        bytesFreedDelta: pendingBytes,
+        filesDelta: pendingFiles
+      })
+      pendingBytes = 0
+      pendingFiles = 0
+      lastEmitAt = now
+    }
+  }
+
   const removeRecursive = async (dirPath: string): Promise<boolean> => {
+    if (options.signal?.aborted) return false
     const subCheck = validateDeletionPath(dirPath, exclusions, options)
     if (!subCheck.allowed) return false
 
@@ -395,6 +438,10 @@ export async function safeDeletePermanent(
 
     let allRemoved = true
     for (const entry of entries) {
+      if (options.signal?.aborted) {
+        allRemoved = false
+        break
+      }
       if (entry.isSymbolicLink()) {
         allRemoved = false
         continue
@@ -424,6 +471,10 @@ export async function safeDeletePermanent(
             await fsp.unlink(childLong)
           }
           freed += sz
+          filesRemoved++
+          pendingBytes += sz
+          pendingFiles++
+          flushProgress(child)
         } catch {
           failedAny = true
           allRemoved = false
@@ -431,7 +482,7 @@ export async function safeDeletePermanent(
       }
     }
 
-    if (allRemoved) {
+    if (allRemoved && !options.signal?.aborted) {
       try {
         await fsp.rmdir(toLongPath(dirPath))
         return true
@@ -444,12 +495,14 @@ export async function safeDeletePermanent(
   }
 
   await removeRecursive(check.normalizedPath)
-  if (freed === 0 && failedAny) {
-    return { status: 'failed', bytesFreed: 0, message: 'In use or requires Administrator permissions.' }
+  flushProgress(check.normalizedPath, true)
+  if (freed === 0 && filesRemoved === 0 && failedAny) {
+    return { status: 'failed', bytesFreed: 0, filesRemoved: 0, message: 'In use or requires Administrator permissions.' }
   }
   return {
     status: 'cleaned',
     bytesFreed: freed,
+    filesRemoved,
     message: failedAny ? 'Cleaned accessible items; some locked files were skipped.' : undefined
   }
 }
@@ -457,7 +510,13 @@ export async function safeDeletePermanent(
 export async function safeEmptyDirectoryContents(
   dirPath: string,
   exclusions: string[] = [],
-  options: { dryRun?: boolean; olderThanMs?: number; fileExtensions?: string[] } = {}
+  options: {
+    dryRun?: boolean
+    olderThanMs?: number
+    fileExtensions?: string[]
+    signal?: AbortSignal
+    onProgress?: (tick: DeleteProgressTick) => void
+  } = {}
 ): Promise<{ bytesFreed: number; filesRemoved: number; skippedCount: number; failedCount: number }> {
   const normalized = normalizeWinPath(dirPath)
   let bytesFreed = 0
@@ -480,6 +539,7 @@ export async function safeEmptyDirectoryContents(
   const extSet = options.fileExtensions ? new Set(options.fileExtensions.map((e) => e.toLowerCase())) : null
 
   for (const entry of entries) {
+    if (options.signal?.aborted) break
     if (entry.isSymbolicLink()) {
       skippedCount++
       continue
@@ -502,10 +562,14 @@ export async function safeEmptyDirectoryContents(
       }
     }
 
-    const res = await safeDeletePermanent(child, exclusions, { dryRun: options.dryRun })
+    const res = await safeDeletePermanent(child, exclusions, {
+      dryRun: options.dryRun,
+      signal: options.signal,
+      onProgress: options.onProgress
+    })
     if (res.status === 'cleaned' || res.status === 'dry-run') {
       bytesFreed += res.bytesFreed
-      filesRemoved++
+      filesRemoved += Math.max(1, res.filesRemoved)
     } else if (res.status === 'skipped') {
       skippedCount++
     } else {

@@ -31,6 +31,7 @@ import { formatBytes } from '@shared/format'
 import {
   ConfirmDialogState,
   ConfirmModal,
+  GlobalActivityBar,
   ToastMessage,
   ToastStack
 } from './components/UiPrimitives'
@@ -59,6 +60,7 @@ const DEFAULT_SETTINGS: AppSettings = {
 export default function App(): React.ReactElement {
   const [section, setSection] = useState<NavSection>('overview')
   const [overview, setOverview] = useState<SystemOverview | null>(null)
+  const [initialLoading, setInitialLoading] = useState<boolean>(true)
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS)
   const [junkResult, setJunkResult] = useState<JunkScanResult | null>(null)
   const [orphanResult, setOrphanResult] = useState<OrphanScanResult | null>(null)
@@ -85,24 +87,43 @@ export default function App(): React.ReactElement {
     []
   )
 
-  const refreshCore = useCallback(async (): Promise<void> => {
-    const [ov, cfg, qList, qPath, logs] = await Promise.all([
-      window.systemCleaner.system.getOverview(),
-      window.systemCleaner.settings.get(),
-      window.systemCleaner.quarantine.list(),
-      window.systemCleaner.quarantine.vaultPath(),
-      window.systemCleaner.audit.list()
-    ])
-    setOverview(ov)
-    setSettings(cfg)
-    setQuarantineRecords(qList)
-    setVaultPath(qPath)
-    setAuditLogs(logs)
+  const refreshCore = useCallback(async (showBar = false): Promise<void> => {
+    if (showBar) {
+      setProgress({
+        channel: 'system',
+        operation: 'loading',
+        phase: 'Refreshing storage volumes & telemetry...',
+        cancellable: false
+      })
+    }
+    try {
+      const [ov, cfg, qList, qPath, logs] = await Promise.all([
+        window.systemCleaner.system.getOverview(),
+        window.systemCleaner.settings.get(),
+        window.systemCleaner.quarantine.list(),
+        window.systemCleaner.quarantine.vaultPath(),
+        window.systemCleaner.audit.list()
+      ])
+      setOverview(ov)
+      setSettings(cfg)
+      setQuarantineRecords(qList)
+      setVaultPath(qPath)
+      setAuditLogs(logs)
+    } finally {
+      setInitialLoading(false)
+      if (showBar) setProgress(null)
+    }
   }, [])
 
   useEffect(() => {
-    refreshCore().catch((err) => notify('error', 'Initialization Failed', String(err)))
-    const unsubProgress = window.systemCleaner.onProgress((ev) => setProgress(ev))
+    refreshCore(true).catch((err) => notify('error', 'Initialization Failed', String(err)))
+    const unsubProgress = window.systemCleaner.onProgress((ev) => {
+      setProgress((prev) => ({
+        ...ev,
+        // Preserve bytesTotal when known from initiating request
+        bytesTotal: ev.bytesTotal ?? (prev?.channel === ev.channel ? prev.bytesTotal : undefined)
+      }))
+    })
     return () => {
       unsubProgress()
     }
@@ -110,30 +131,46 @@ export default function App(): React.ReactElement {
 
   // Auto-load deep system status when opening Deep System view for the first time
   useEffect(() => {
-    if (section === 'deep-system' && !deepStatus && !scanningChannel) {
+    if (section === 'deep-system' && !deepStatus && !scanningChannel && !busyAction) {
       setScanningChannel('deep')
+      setProgress({
+        channel: 'deep',
+        operation: 'loading',
+        phase: 'Loading Deep System telemetry (DriverStore, Hibernation, CompactOS, WSL2)...',
+        cancellable: false
+      })
       window.systemCleaner.deep
         .getStatus({ runElevatedProbes: false })
         .then(setDeepStatus)
         .catch((err) => notify('error', 'Deep Telemetry Failed', String(err)))
-        .finally(() => setScanningChannel(null))
+        .finally(() => {
+          setScanningChannel(null)
+          setProgress(null)
+        })
     }
-  }, [section, deepStatus, scanningChannel, notify])
+  }, [section, deepStatus, scanningChannel, busyAction, notify])
 
   const handleCancelScan = async (): Promise<void> => {
     await window.systemCleaner.system.cancelActiveScan()
     setScanningChannel(null)
+    setBusyAction(null)
     setProgress(null)
-    notify('info', 'Scan Cancelled', 'Background operation stopped safely.')
+    notify('info', 'Operation Cancelled', 'Active operation stopped safely.')
   }
 
   const handleScanJunk = async (): Promise<JunkScanResult | null> => {
     setScanningChannel('junk')
-    setProgress({ channel: 'junk', phase: 'Scanning Windows & application caches...', percent: 5 })
+    setProgress({
+      channel: 'junk',
+      operation: 'scan',
+      phase: 'Scanning Windows & application caches...',
+      percent: 3,
+      cancellable: true
+    })
     try {
       const res = await window.systemCleaner.junk.scan()
       setJunkResult(res)
-      await refreshCore()
+      await refreshCore(false)
       return res
     } catch (err) {
       notify('error', 'Junk Scan Error', String(err))
@@ -146,11 +183,19 @@ export default function App(): React.ReactElement {
 
   const handleScanOrphans = async (includeWindowsInstaller = false): Promise<OrphanScanResult | null> => {
     setScanningChannel('orphans')
-    setProgress({ channel: 'orphans', phase: 'Cross-referencing installed apps & AppData...', percent: 5 })
+    setProgress({
+      channel: 'orphans',
+      operation: 'scan',
+      phase: includeWindowsInstaller
+        ? 'Auditing AppData, ProgramData & C:\\Windows\\Installer COM database...'
+        : 'Cross-referencing installed apps & AppData...',
+      percent: 5,
+      cancellable: true
+    })
     try {
       const res = await window.systemCleaner.orphans.scan({ includeWindowsInstaller })
       setOrphanResult(res)
-      await refreshCore()
+      await refreshCore(false)
       return res
     } catch (err) {
       notify('error', 'Orphan Scan Error', String(err))
@@ -163,6 +208,12 @@ export default function App(): React.ReactElement {
 
   const handleRefreshDeep = async (): Promise<void> => {
     setScanningChannel('deep')
+    setProgress({
+      channel: 'deep',
+      operation: 'loading',
+      phase: 'Refreshing Deep System telemetry...',
+      cancellable: false
+    })
     try {
       const st = await window.systemCleaner.deep.getStatus({ runElevatedProbes: false })
       setDeepStatus(st)
@@ -170,6 +221,7 @@ export default function App(): React.ReactElement {
       notify('error', 'Deep Telemetry Error', String(err))
     } finally {
       setScanningChannel(null)
+      setProgress(null)
     }
   }
 
@@ -179,10 +231,21 @@ export default function App(): React.ReactElement {
       const junk = await handleScanJunk()
       const orphans = await handleScanOrphans(false)
       setScanningChannel('deep')
+      setProgress({
+        channel: 'deep',
+        operation: 'scan',
+        phase: 'Inspecting DriverStore, Hibernation, CompactOS & WSL2 disks...',
+        percent: 92,
+        cancellable: false
+      })
       const deep = await window.systemCleaner.deep.getStatus({ runElevatedProbes: false })
       setDeepStatus(deep)
       const total = (junk?.totalBytes ?? 0) + (orphans?.totalOrphanBytes ?? 0) + deep.supersededDriverBytes
-      notify('success', 'Full System Audit Complete', `Identified ${formatBytes(total)} in reclaimable caches, orphans, and legacy drivers.`)
+      notify(
+        'success',
+        'Full System Audit Complete',
+        `Identified ${formatBytes(total)} in reclaimable caches, orphans, and legacy drivers.`
+      )
     } finally {
       setScanningChannel(null)
       setProgress(null)
@@ -199,6 +262,15 @@ export default function App(): React.ReactElement {
       danger: mode === 'permanent' && !settings.dryRun,
       onConfirm: async () => {
         setBusyAction('junk-clean')
+        setProgress({
+          channel: 'clean',
+          operation: mode === 'quarantine' ? 'quarantine' : mode === 'recycle' ? 'recycle' : 'delete',
+          phase: `${settings.dryRun ? 'Simulating cleanup' : 'Deleting'} ${targetIds.length} selected target(s)...`,
+          bytesFound: 0,
+          bytesTotal: totalBytes,
+          percent: 2,
+          cancellable: true
+        })
         try {
           const res = await window.systemCleaner.junk.clean(targetIds, mode)
           notify(
@@ -211,6 +283,7 @@ export default function App(): React.ReactElement {
           notify('error', 'Cleanup Error', String(err))
         } finally {
           setBusyAction(null)
+          setProgress(null)
         }
       }
     })
@@ -245,6 +318,16 @@ export default function App(): React.ReactElement {
       danger: mode === 'permanent',
       onConfirm: async () => {
         setBusyAction('orphan-remove')
+        setProgress({
+          channel: 'clean',
+          operation: mode === 'quarantine' ? 'quarantine' : mode === 'recycle' ? 'recycle' : 'delete',
+          phase: `${mode === 'quarantine' ? 'Quarantining' : mode === 'recycle' ? 'Recycling' : 'Deleting'} ${items.length} ${category}...`,
+          bytesFound: 0,
+          bytesTotal: total,
+          itemsTotal: items.length,
+          percent: 2,
+          cancellable: !requiresElevation
+        })
         try {
           const res = await window.systemCleaner.orphans.remove({
             paths: items.map((i) => i.path),
@@ -264,6 +347,7 @@ export default function App(): React.ReactElement {
           notify('error', 'Orphan Cleanup Failed', String(err))
         } finally {
           setBusyAction(null)
+          setProgress(null)
         }
       }
     })
@@ -278,32 +362,71 @@ export default function App(): React.ReactElement {
       confirmLabel: 'Backup & Remove Key',
       danger: true,
       onConfirm: async () => {
-        const res = await window.systemCleaner.orphans.deleteRegistryKey(item.registryKey!)
-        notify(res.success ? 'success' : 'error', res.success ? 'Registry Key Removed' : 'Registry Action Failed', res.message)
-        await handleScanOrphans(false)
+        setBusyAction('reg-delete')
+        setProgress({
+          channel: 'clean',
+          operation: 'delete',
+          phase: `Backing up and removing registry key for ${item.name}...`,
+          currentPath: item.registryKey,
+          cancellable: false
+        })
+        try {
+          const res = await window.systemCleaner.orphans.deleteRegistryKey(item.registryKey!)
+          notify(
+            res.success ? 'success' : 'error',
+            res.success ? 'Registry Key Removed' : 'Registry Action Failed',
+            res.message
+          )
+          await handleScanOrphans(false)
+        } finally {
+          setBusyAction(null)
+          setProgress(null)
+        }
       }
     })
   }
 
   const handleAnalyzeWinSxS = async (): Promise<void> => {
     setBusyAction('dism-analyze')
+    setProgress({
+      channel: 'deep',
+      operation: 'system',
+      phase: 'Analyzing WinSxS Component Store via DISM...',
+      cancellable: false
+    })
     try {
       const ws = await window.systemCleaner.deep.analyzeWinSxS()
       setDeepStatus((prev) => (prev ? { ...prev, winSxS: ws } : prev))
-      notify(ws.analyzed ? 'success' : 'warning', 'WinSxS DISM Analysis', ws.analyzed ? 'Component Store metrics updated.' : ws.rawSummary)
+      notify(
+        ws.analyzed ? 'success' : 'warning',
+        'WinSxS DISM Analysis',
+        ws.analyzed ? 'Component Store metrics updated.' : ws.rawSummary
+      )
     } finally {
       setBusyAction(null)
+      setProgress(null)
     }
   }
 
   const handleInspectVss = async (): Promise<void> => {
     setBusyAction('vss-inspect')
+    setProgress({
+      channel: 'deep',
+      operation: 'system',
+      phase: 'Querying Volume Shadow Copy storage & restore points...',
+      cancellable: false
+    })
     try {
       const { vss, restorePoints } = await window.systemCleaner.deep.inspectVss()
       setDeepStatus((prev) => (prev ? { ...prev, vss, restorePoints } : prev))
-      notify(vss.available ? 'success' : 'warning', 'VSS Inspection', vss.available ? `Found ${formatBytes(vss.totalUsedBytes)} in Shadow Copies.` : vss.error)
+      notify(
+        vss.available ? 'success' : 'warning',
+        'VSS Inspection',
+        vss.available ? `Found ${formatBytes(vss.totalUsedBytes)} in Shadow Copies.` : vss.error
+      )
     } finally {
       setBusyAction(null)
+      setProgress(null)
     }
   }
 
@@ -321,6 +444,12 @@ export default function App(): React.ReactElement {
       danger,
       onConfirm: async () => {
         setBusyAction(action)
+        setProgress({
+          channel: 'deep',
+          operation: 'system',
+          phase: `${confirmTitle.replace(/\?$/, '')}...`,
+          cancellable: false
+        })
         try {
           const res = await window.systemCleaner.deep.execute(action, params)
           notify(
@@ -328,9 +457,10 @@ export default function App(): React.ReactElement {
             res.success ? 'Deep System Action Complete' : 'Action Failed',
             `${res.message}${res.bytesReclaimed ? ` · Reclaimed ${formatBytes(res.bytesReclaimed)}` : ''}`
           )
-          await Promise.all([handleRefreshDeep(), refreshCore()])
+          await Promise.all([handleRefreshDeep(), refreshCore(false)])
         } finally {
           setBusyAction(null)
+          setProgress(null)
         }
       }
     })
@@ -338,7 +468,13 @@ export default function App(): React.ReactElement {
 
   const handleAnalyzeDisk = async (rootPath: string): Promise<void> => {
     setScanningChannel('disk')
-    setProgress({ channel: 'disk', phase: `Mapping ${rootPath}...`, currentPath: rootPath })
+    setProgress({
+      channel: 'disk',
+      operation: 'scan',
+      phase: `Mapping ${rootPath}...`,
+      currentPath: rootPath,
+      cancellable: true
+    })
     try {
       const res = await window.systemCleaner.disk.analyze(rootPath)
       setDiskResult(res)
@@ -364,19 +500,38 @@ export default function App(): React.ReactElement {
         confirmLabel: `Proceed (${paths.length})`,
         danger: mode === 'permanent',
         onConfirm: async () => {
-          const res = await window.systemCleaner.orphans.remove({
-            paths,
-            mode,
-            category,
-            reason: `${category} cleanup`
+          setBusyAction('generic-remove')
+          setProgress({
+            channel: 'clean',
+            operation: mode === 'quarantine' ? 'quarantine' : mode === 'recycle' ? 'recycle' : 'delete',
+            phase: `${mode === 'quarantine' ? 'Quarantining' : mode === 'recycle' ? 'Recycling' : 'Deleting'} ${paths.length} item(s)...`,
+            bytesFound: 0,
+            bytesTotal: totalBytes,
+            itemsTotal: paths.length,
+            percent: 2,
+            cancellable: true
           })
-          notify(
-            res.itemsFailed > 0 && res.itemsProcessed === 0 ? 'error' : 'success',
-            `${category} Complete`,
-            `${res.itemsProcessed} processed · ${formatBytes(res.bytesReclaimed)} reclaimed${res.itemsFailed ? ` · ${res.itemsFailed} failed` : ''}`
-          )
-          await refreshCore()
-          resolve(res.itemsProcessed > 0)
+          try {
+            const res = await window.systemCleaner.orphans.remove({
+              paths,
+              mode,
+              category,
+              reason: `${category} cleanup`
+            })
+            notify(
+              res.itemsFailed > 0 && res.itemsProcessed === 0 ? 'error' : 'success',
+              `${category} Complete`,
+              `${res.itemsProcessed} processed · ${formatBytes(res.bytesReclaimed)} reclaimed${res.itemsFailed ? ` · ${res.itemsFailed} failed` : ''}`
+            )
+            await refreshCore(false)
+            resolve(res.itemsProcessed > 0)
+          } catch (err) {
+            notify('error', 'Removal Failed', String(err))
+            resolve(false)
+          } finally {
+            setBusyAction(null)
+            setProgress(null)
+          }
         }
       })
     })
@@ -423,23 +578,29 @@ export default function App(): React.ReactElement {
   ]
 
   const primaryDrive = overview?.drives[0]
+  const isBusyGlobally = scanningChannel !== null || busyAction !== null
 
   return (
     <div className="h-screen w-screen flex flex-col bg-[#0a0a09] text-[#faf8f9] overflow-hidden border border-[#232321]">
-      {/* Custom Frameless Swiss Title Bar */}
+      {/* Custom Frameless Title Bar */}
       <header className="h-9 shrink-0 bg-[#121311] border-b border-[#232321] flex items-center justify-between pl-3.5 pr-0 select-none drag-region">
         <div className="flex items-center gap-2.5">
-          {/* Brand geometric square mark matching the reference's crisp square icon */}
-          <span className="w-3.5 h-3.5 bg-[#ece8df] inline-block relative shrink-0">
+          <span className="w-3.5 h-3.5 bg-[#ece8df] rounded-[2px] inline-block relative shrink-0 overflow-hidden">
             <span className="absolute right-0 top-0 w-1.5 h-1.5 bg-[#f0c45a]" />
           </span>
           <span className="text-[13px] font-medium tracking-[-0.02em] text-[#faf8f9]">SystemCleanUpper</span>
           <span className="text-[11px] text-[#757570] border-l border-[#232321] pl-2.5">Windows Storage Engine</span>
+          {progress && (
+            <span className="hidden sm:inline-flex items-center gap-1.5 ml-2 text-[11px] text-[#f0c45a]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#f0c45a] animate-pulse" />
+              <span>Working</span>
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2 no-drag">
           {settings.dryRun && (
-            <span className="px-2 py-0.5 text-[10px] uppercase tracking-wider bg-[#272216] text-[#f0c45a] border border-[#453a1d]">
+            <span className="px-2 py-0.5 text-[10px] uppercase tracking-wider rounded-[4px] bg-[#272216] text-[#f0c45a] border border-[#453a1d]">
               Dry Run
             </span>
           )}
@@ -452,7 +613,7 @@ export default function App(): React.ReactElement {
                 ? 'Running with Administrator privileges'
                 : 'Click to relaunch session as Administrator'
             }
-            className={`px-2 py-0.5 text-[10px] uppercase tracking-wider border flex items-center gap-1 cursor-pointer transition-colors ${
+            className={`px-2 py-0.5 text-[10px] uppercase tracking-wider rounded-[4px] border flex items-center gap-1 cursor-pointer transition-colors ${
               overview?.isElevated
                 ? 'bg-[#121c15] text-[#8ec79b] border-[#26382b]'
                 : 'bg-[#161714] text-[#d6d6d5] border-[#2e2e2b] hover:border-[#f0c45a] hover:text-[#f0c45a]'
@@ -490,29 +651,29 @@ export default function App(): React.ReactElement {
 
       {/* Main Desktop Split: Left Rail + Workspace */}
       <div className="flex-1 flex min-h-0">
-        {/* Left Navigation Rail — exact visual echo of the reference's slim sidebar + #f0c45a active indicator */}
-        <aside className="w-[224px] shrink-0 bg-[#0e0f0d] border-r border-[#232321] flex flex-col justify-between select-none">
-          <nav className="py-3">
+        {/* Left Navigation Rail */}
+        <aside className="w-[228px] shrink-0 bg-[#0e0f0d] border-r border-[#232321] flex flex-col justify-between select-none">
+          <nav className="py-3 px-2 space-y-0.5">
             {navItems.map((item) => {
               const active = section === item.id
               return (
                 <button
                   key={item.id}
                   onClick={() => setSection(item.id)}
-                  className={`w-full px-4 py-2.5 flex items-center justify-between gap-2 text-[13px] font-medium transition-colors cursor-pointer relative ${
+                  className={`w-full px-3 py-2 rounded-[6px] flex items-center justify-between gap-2 text-[13px] font-medium transition-colors cursor-pointer relative ${
                     active
                       ? 'bg-[#171815] text-[#f0c45a]'
                       : 'text-[#a6a6a1] hover:text-[#faf8f9] hover:bg-[#141512]'
                   }`}
                 >
-                  {active && <span className="absolute left-0 top-0 bottom-0 w-[2px] bg-[#f0c45a]" />}
+                  {active && <span className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-[#f0c45a]" />}
                   <span className="flex items-center gap-2.5 truncate">
                     {item.icon}
                     <span className="truncate">{item.label}</span>
                   </span>
                   {item.badge && (
                     <span
-                      className={`text-[11px] tabular-nums px-1.5 py-0.25 ${
+                      className={`text-[11px] tabular-nums px-1.5 py-0.25 rounded-[4px] ${
                         active ? 'bg-[#272216] text-[#f0c45a]' : 'bg-[#1a1b18] text-[#d6d6d5]'
                       }`}
                     >
@@ -525,7 +686,7 @@ export default function App(): React.ReactElement {
           </nav>
 
           {/* Compact Primary Drive Gauge anchored at sidebar base */}
-          {primaryDrive && (
+          {primaryDrive ? (
             <div className="p-4 border-t border-[#232321] bg-[#121311]">
               <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-[#a6a6a1]">
                 <span>Drive {primaryDrive.letter}:</span>
@@ -533,9 +694,11 @@ export default function App(): React.ReactElement {
                   {primaryDrive.usedPercent.toFixed(0)}% used
                 </span>
               </div>
-              <div className="mt-2 h-1.5 bg-[#1e1f1c] w-full">
+              <div className="mt-2 h-1.5 bg-[#1e1f1c] w-full rounded-full overflow-hidden">
                 <div
-                  className={`h-full ${primaryDrive.usedPercent >= 88 ? 'bg-[#f0c45a]' : 'bg-[#ece8df]'}`}
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    primaryDrive.usedPercent >= 88 ? 'bg-[#f0c45a]' : 'bg-[#ece8df]'
+                  }`}
                   style={{ width: `${Math.min(100, primaryDrive.usedPercent)}%` }}
                 />
               </div>
@@ -544,190 +707,269 @@ export default function App(): React.ReactElement {
                 <span className="text-[#8a8a85]">{formatBytes(primaryDrive.totalBytes, 0)}</span>
               </div>
             </div>
+          ) : (
+            <div className="p-4 border-t border-[#232321] bg-[#121311] space-y-2">
+              <div className="scu-skeleton h-3 w-20" />
+              <div className="scu-skeleton h-1.5 w-full rounded-full" />
+              <div className="scu-skeleton h-3 w-28" />
+            </div>
           )}
         </aside>
 
-        {/* Scrollable Primary Workspace */}
-        <main className="flex-1 min-w-0 overflow-y-auto px-7 py-6">
-          <div className="max-w-[1260px] mx-auto pb-8">
-            {section === 'overview' && (
-              <OverviewView
-                overview={overview}
-                junkResult={junkResult}
-                orphanResult={orphanResult}
-                deepStatus={deepStatus}
-                recentLogs={auditLogs}
-                scanning={scanningChannel !== null}
-                progress={progress}
-                dryRun={settings.dryRun}
-                onRunSmartAudit={handleFullSystemAudit}
-                onSmartCleanSafe={handleSmartCleanSafe}
-                onRefreshOverview={refreshCore}
-                onCancelScan={handleCancelScan}
-                onNavigate={setSection}
-              />
-            )}
+        {/* Right Workspace Column with Global Minimalist Activity Progress Bar */}
+        <div className="flex-1 min-w-0 flex flex-col min-h-0">
+          {progress && <GlobalActivityBar progress={progress} onCancel={handleCancelScan} />}
 
-            {section === 'junk' && (
-              <JunkCleanerView
-                result={junkResult}
-                scanning={scanningChannel === 'junk'}
-                cleaning={busyAction === 'junk-clean'}
-                progress={progress}
-                dryRun={settings.dryRun}
-                defaultMode={settings.defaultModeSafe}
-                onScan={handleScanJunk}
-                onClean={handleCleanJunk}
-                onCancel={handleCancelScan}
-              />
-            )}
+          <main className="flex-1 min-w-0 overflow-y-auto px-7 py-6">
+            <div className="max-w-[1260px] mx-auto pb-8">
+              {section === 'overview' && (
+                <OverviewView
+                  overview={overview}
+                  initialLoading={initialLoading}
+                  junkResult={junkResult}
+                  orphanResult={orphanResult}
+                  deepStatus={deepStatus}
+                  recentLogs={auditLogs}
+                  scanning={isBusyGlobally}
+                  dryRun={settings.dryRun}
+                  onRunSmartAudit={handleFullSystemAudit}
+                  onSmartCleanSafe={handleSmartCleanSafe}
+                  onRefreshOverview={() => refreshCore(true)}
+                  onNavigate={setSection}
+                />
+              )}
 
-            {section === 'orphans' && (
-              <OrphanedAppsView
-                result={orphanResult}
-                scanning={scanningChannel === 'orphans'}
-                acting={busyAction === 'orphan-remove'}
-                progress={progress}
-                dryRun={settings.dryRun}
-                onScan={handleScanOrphans}
-                onRemoveOrphans={handleRemoveOrphans}
-                onDeleteRegistryKey={handleDeleteRegistryKey}
-                onLaunchUninstaller={async (cmd, name) => {
-                  const res = await window.systemCleaner.orphans.launchUninstaller(cmd)
-                  notify(res.launched ? 'info' : 'error', `Uninstaller: ${name}`, res.message)
-                }}
-                onAddExclusion={handleAddExclusion}
-                onCancel={handleCancelScan}
-              />
-            )}
+              {section === 'junk' && (
+                <JunkCleanerView
+                  result={junkResult}
+                  scanning={scanningChannel === 'junk'}
+                  cleaning={busyAction === 'junk-clean'}
+                  dryRun={settings.dryRun}
+                  defaultMode={settings.defaultModeSafe}
+                  onScan={handleScanJunk}
+                  onClean={handleCleanJunk}
+                />
+              )}
 
-            {section === 'deep-system' && (
-              <DeepSystemView
-                status={deepStatus}
-                loading={scanningChannel === 'deep'}
-                busyAction={busyAction}
-                onRefresh={handleRefreshDeep}
-                onAnalyzeWinSxS={handleAnalyzeWinSxS}
-                onInspectVss={handleInspectVss}
-                onExecuteDeepAction={handleExecuteDeepAction}
-              />
-            )}
+              {section === 'orphans' && (
+                <OrphanedAppsView
+                  result={orphanResult}
+                  scanning={scanningChannel === 'orphans'}
+                  acting={busyAction === 'orphan-remove' || busyAction === 'reg-delete'}
+                  dryRun={settings.dryRun}
+                  onScan={handleScanOrphans}
+                  onRemoveOrphans={handleRemoveOrphans}
+                  onDeleteRegistryKey={handleDeleteRegistryKey}
+                  onLaunchUninstaller={async (cmd, name) => {
+                    const res = await window.systemCleaner.orphans.launchUninstaller(cmd)
+                    notify(res.launched ? 'info' : 'error', `Uninstaller: ${name}`, res.message)
+                  }}
+                  onAddExclusion={handleAddExclusion}
+                />
+              )}
 
-            {section === 'disk-map' && (
-              <DiskMapView
-                drives={overview?.drives ?? []}
-                username={overview?.username}
-                result={diskResult}
-                scanning={scanningChannel === 'disk'}
-                progress={progress}
-                onAnalyze={handleAnalyzeDisk}
-                onCancel={handleCancelScan}
-                onRemovePath={async (targetPath, mode, sizeBytes) => {
-                  const ok = await handleRemoveGenericPaths([targetPath], mode, 'Disk Map Removal', sizeBytes)
-                  if (ok && diskResult) handleAnalyzeDisk(diskResult.rootPath)
-                }}
-                onCompressNtfs={async (folderPath) => {
-                  const res = await window.systemCleaner.disk.compressNtfs(folderPath, false)
-                  notify(res.success ? 'success' : 'warning', 'NTFS Folder Compression', res.message)
-                }}
-                onAddExclusion={handleAddExclusion}
-              />
-            )}
+              {section === 'deep-system' && (
+                <DeepSystemView
+                  status={deepStatus}
+                  loading={scanningChannel === 'deep'}
+                  busyAction={busyAction}
+                  onRefresh={handleRefreshDeep}
+                  onAnalyzeWinSxS={handleAnalyzeWinSxS}
+                  onInspectVss={handleInspectVss}
+                  onExecuteDeepAction={handleExecuteDeepAction}
+                />
+              )}
 
-            {section === 'hunters' && (
-              <FileHuntersView
-                scanning={scanningChannel === 'hunters'}
-                progress={progress}
-                defaultMinLargeMb={settings.minLargeFileMb}
-                defaultStaleDays={settings.staleDevArtifactDays}
-                onCancel={handleCancelScan}
-                onRemovePaths={handleRemoveGenericPaths}
-              />
-            )}
-
-            {section === 'quarantine' && (
-              <QuarantineView
-                records={quarantineRecords}
-                vaultPath={vaultPath}
-                logs={auditLogs}
-                autoExpireDays={settings.autoExpireQuarantineDays}
-                onRestore={async (rec) => {
-                  const res = await window.systemCleaner.quarantine.restore(rec.id)
-                  notify(res.success ? 'success' : 'error', res.success ? 'Restored' : 'Restore Conflict', res.message)
-                  await refreshCore()
-                }}
-                onPurge={(rec) => {
-                  setConfirmState({
-                    title: 'Permanently Purge Quarantined Item?',
-                    description: `Permanently deletes ${rec.originalPath} (${formatBytes(rec.sizeBytes)}) from the Quarantine Vault. This cannot be undone.`,
-                    confirmLabel: 'Purge Permanently',
-                    danger: true,
-                    onConfirm: async () => {
-                      const res = await window.systemCleaner.quarantine.purge(rec.id)
-                      notify(res.success ? 'success' : 'error', 'Quarantine Purge', res.message)
-                      await refreshCore()
+              {section === 'disk-map' && (
+                <DiskMapView
+                  drives={overview?.drives ?? []}
+                  username={overview?.username}
+                  result={diskResult}
+                  scanning={scanningChannel === 'disk' || busyAction === 'ntfs-compress'}
+                  onAnalyze={handleAnalyzeDisk}
+                  onRemovePath={async (targetPath, mode, sizeBytes) => {
+                    const ok = await handleRemoveGenericPaths([targetPath], mode, 'Disk Map Removal', sizeBytes)
+                    if (ok && diskResult) handleAnalyzeDisk(diskResult.rootPath)
+                  }}
+                  onCompressNtfs={async (folderPath) => {
+                    setBusyAction('ntfs-compress')
+                    setProgress({
+                      channel: 'disk',
+                      operation: 'system',
+                      phase: 'Applying NTFS folder compression...',
+                      currentPath: folderPath,
+                      cancellable: false
+                    })
+                    try {
+                      const res = await window.systemCleaner.disk.compressNtfs(folderPath, false)
+                      notify(res.success ? 'success' : 'warning', 'NTFS Folder Compression', res.message)
+                    } finally {
+                      setBusyAction(null)
+                      setProgress(null)
                     }
-                  })
-                }}
-                onPurgeExpired={async () => {
-                  const res = await window.systemCleaner.quarantine.purgeExpired(settings.autoExpireQuarantineDays)
-                  notify(
-                    'info',
-                    'Expired Quarantine Sweep',
-                    `Purged ${res.purgedCount} item(s) older than ${settings.autoExpireQuarantineDays} days (${formatBytes(res.bytesFreed)}).`
-                  )
-                  await refreshCore()
-                }}
-                onPurgeAll={() => {
-                  setConfirmState({
-                    title: 'Empty Entire Quarantine Vault?',
-                    description: `Permanently deletes all ${quarantineRecords.length} quarantined item(s). This frees disk space immediately and cannot be undone.`,
-                    confirmLabel: 'Empty Vault',
-                    danger: true,
-                    onConfirm: async () => {
-                      const res = await window.systemCleaner.quarantine.purgeAll()
-                      notify('success', 'Vault Emptied', `Purged ${res.purgedCount} item(s) · Freed ${formatBytes(res.bytesFreed)}.`)
-                      await refreshCore()
-                    }
-                  })
-                }}
-                onCreateRestorePoint={() =>
-                  handleExecuteDeepAction(
-                    'vss-create-restore-point',
-                    { description: 'SystemCleanUpper Manual Checkpoint' },
-                    'Create Windows System Restore Point?',
-                    'Creates a fresh restore checkpoint via Windows System Protection.'
-                  )
-                }
-                onExportAudit={async (fmt) => {
-                  const res = await window.systemCleaner.audit.export(fmt)
-                  if (res.exported) notify('success', 'Audit Exported', res.path)
-                }}
-                onClearLogs={async () => {
-                  await window.systemCleaner.audit.clear()
-                  await refreshCore()
-                  notify('info', 'Audit History Cleared')
-                }}
-              />
-            )}
+                  }}
+                  onAddExclusion={handleAddExclusion}
+                />
+              )}
 
-            {section === 'settings' && (
-              <SettingsView
-                settings={settings}
-                isElevated={overview?.isElevated ?? false}
-                onUpdateSettings={async (patch) => {
-                  const updated = await window.systemCleaner.settings.update(patch)
-                  setSettings(updated)
-                  notify('info', 'Settings Saved')
-                }}
-                onAddExclusion={handleAddExclusion}
-                onRemoveExclusion={handleRemoveExclusion}
-                onRelaunchAdmin={() => window.systemCleaner.system.relaunchAdmin()}
-                onNotify={notify}
-              />
-            )}
-          </div>
-        </main>
+              {section === 'hunters' && (
+                <FileHuntersView
+                  scanning={isBusyGlobally}
+                  defaultMinLargeMb={settings.minLargeFileMb}
+                  defaultStaleDays={settings.staleDevArtifactDays}
+                  onSetProgress={setProgress}
+                  onRemovePaths={handleRemoveGenericPaths}
+                />
+              )}
+
+              {section === 'quarantine' && (
+                <QuarantineView
+                  records={quarantineRecords}
+                  vaultPath={vaultPath}
+                  logs={auditLogs}
+                  autoExpireDays={settings.autoExpireQuarantineDays}
+                  busy={busyAction !== null}
+                  onRestore={async (rec) => {
+                    setBusyAction('quarantine-restore')
+                    setProgress({
+                      channel: 'quarantine',
+                      operation: 'restore',
+                      phase: `Restoring ${rec.originalPath.split('\\').pop() || 'item'}...`,
+                      currentPath: rec.originalPath,
+                      cancellable: false
+                    })
+                    try {
+                      const res = await window.systemCleaner.quarantine.restore(rec.id)
+                      notify(
+                        res.success ? 'success' : 'error',
+                        res.success ? 'Restored' : 'Restore Conflict',
+                        res.message
+                      )
+                      await refreshCore(false)
+                    } finally {
+                      setBusyAction(null)
+                      setProgress(null)
+                    }
+                  }}
+                  onPurge={(rec) => {
+                    setConfirmState({
+                      title: 'Permanently Purge Quarantined Item?',
+                      description: `Permanently deletes ${rec.originalPath} (${formatBytes(rec.sizeBytes)}) from the Quarantine Vault. This cannot be undone.`,
+                      confirmLabel: 'Purge Permanently',
+                      danger: true,
+                      onConfirm: async () => {
+                        setBusyAction('quarantine-purge')
+                        setProgress({
+                          channel: 'quarantine',
+                          operation: 'delete',
+                          phase: `Purging ${rec.originalPath.split('\\').pop() || 'item'} from vault...`,
+                          currentPath: rec.originalPath,
+                          bytesTotal: rec.sizeBytes,
+                          cancellable: false
+                        })
+                        try {
+                          const res = await window.systemCleaner.quarantine.purge(rec.id)
+                          notify(res.success ? 'success' : 'error', 'Quarantine Purge', res.message)
+                          await refreshCore(false)
+                        } finally {
+                          setBusyAction(null)
+                          setProgress(null)
+                        }
+                      }
+                    })
+                  }}
+                  onPurgeExpired={async () => {
+                    setBusyAction('quarantine-purge-expired')
+                    setProgress({
+                      channel: 'quarantine',
+                      operation: 'delete',
+                      phase: `Purging vault items older than ${settings.autoExpireQuarantineDays} days...`,
+                      percent: 5,
+                      cancellable: false
+                    })
+                    try {
+                      const res = await window.systemCleaner.quarantine.purgeExpired(settings.autoExpireQuarantineDays)
+                      notify(
+                        'info',
+                        'Expired Quarantine Sweep',
+                        `Purged ${res.purgedCount} item(s) older than ${settings.autoExpireQuarantineDays} days (${formatBytes(res.bytesFreed)}).`
+                      )
+                      await refreshCore(false)
+                    } finally {
+                      setBusyAction(null)
+                      setProgress(null)
+                    }
+                  }}
+                  onPurgeAll={() => {
+                    setConfirmState({
+                      title: 'Empty Entire Quarantine Vault?',
+                      description: `Permanently deletes all ${quarantineRecords.length} quarantined item(s). This frees disk space immediately and cannot be undone.`,
+                      confirmLabel: 'Empty Vault',
+                      danger: true,
+                      onConfirm: async () => {
+                        setBusyAction('quarantine-purge-all')
+                        const vaultBytes = quarantineRecords.reduce((s, r) => s + r.sizeBytes, 0)
+                        setProgress({
+                          channel: 'quarantine',
+                          operation: 'delete',
+                          phase: `Emptying Quarantine Vault (${quarantineRecords.length} items)...`,
+                          bytesTotal: vaultBytes,
+                          percent: 5,
+                          cancellable: false
+                        })
+                        try {
+                          const res = await window.systemCleaner.quarantine.purgeAll()
+                          notify(
+                            'success',
+                            'Vault Emptied',
+                            `Purged ${res.purgedCount} item(s) · Freed ${formatBytes(res.bytesFreed)}.`
+                          )
+                          await refreshCore(false)
+                        } finally {
+                          setBusyAction(null)
+                          setProgress(null)
+                        }
+                      }
+                    })
+                  }}
+                  onCreateRestorePoint={() =>
+                    handleExecuteDeepAction(
+                      'vss-create-restore-point',
+                      { description: 'SystemCleanUpper Manual Checkpoint' },
+                      'Create Windows System Restore Point?',
+                      'Creates a fresh restore checkpoint via Windows System Protection.'
+                    )
+                  }
+                  onExportAudit={async (fmt) => {
+                    const res = await window.systemCleaner.audit.export(fmt)
+                    if (res.exported) notify('success', 'Audit Exported', res.path)
+                  }}
+                  onClearLogs={async () => {
+                    await window.systemCleaner.audit.clear()
+                    await refreshCore(false)
+                    notify('info', 'Audit History Cleared')
+                  }}
+                />
+              )}
+
+              {section === 'settings' && (
+                <SettingsView
+                  settings={settings}
+                  isElevated={overview?.isElevated ?? false}
+                  onUpdateSettings={async (patch) => {
+                    const updated = await window.systemCleaner.settings.update(patch)
+                    setSettings(updated)
+                    notify('info', 'Settings Saved')
+                  }}
+                  onAddExclusion={handleAddExclusion}
+                  onRemoveExclusion={handleRemoveExclusion}
+                  onRelaunchAdmin={() => window.systemCleaner.system.relaunchAdmin()}
+                  onNotify={notify}
+                />
+              )}
+            </div>
+          </main>
+        </div>
       </div>
 
       <ConfirmModal state={confirmState} onClose={() => setConfirmState(null)} />

@@ -83,10 +83,12 @@ async function run(): Promise<void> {
       type: 'progress',
       payload: {
         channel: 'hunters',
+        operation: 'scan',
         phase,
         currentPath,
         filesScanned: scanned,
-        percent
+        percent,
+        cancellable: true
       }
     })
   }

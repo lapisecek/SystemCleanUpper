@@ -66,10 +66,12 @@ async function run(): Promise<void> {
       type: 'progress',
       payload: {
         channel: 'disk',
+        operation: 'scan',
         phase: 'Mapping filesystem hierarchy...',
         currentPath,
         bytesFound: totalBytes,
-        filesScanned: totalFiles
+        filesScanned: totalFiles,
+        cancellable: true
       }
     })
   }

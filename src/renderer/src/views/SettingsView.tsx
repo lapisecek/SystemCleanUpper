@@ -139,7 +139,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <select
                 value={settings.autoExpireQuarantineDays}
                 onChange={(e) => onUpdateSettings({ autoExpireQuarantineDays: Number(e.target.value) })}
-                className="h-8 bg-[#0a0a09] border border-[#32322f] px-2.5 text-[12px] text-[#faf8f9]"
+                className="h-8 bg-[#0a0a09] border border-[#32322f] rounded-[6px] px-2.5 text-[12px] text-[#faf8f9]"
               >
                 <option value={7}>7 days</option>
                 <option value={14}>14 days</option>
@@ -158,11 +158,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <span>Privilege Mode & Architecture</span>
             </div>
 
-            <div className="bg-[#0d0e0c] border border-[#232321] p-4 space-y-2">
+            <div className="bg-[#0d0e0c] border border-[#232321] rounded-[6px] p-4 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[12px] text-[#a6a6a1]">Current Process Privilege</span>
                 <span
-                  className={`px-2 py-0.5 text-[11px] uppercase tracking-wider border ${
+                  className={`px-2 py-0.5 text-[11px] uppercase tracking-wider rounded-[4px] border ${
                     isElevated
                       ? 'bg-[#121c15] text-[#8ec79b] border-[#26382b]'
                       : 'bg-[#1e1a10] text-[#f0c45a] border-[#453a1d]'
@@ -189,7 +189,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="pt-4 border-t border-[#232321] flex items-center justify-between text-[12px] text-[#a6a6a1]">
             <div>
-              <div className="text-[#faf8f9] font-medium">SystemCleanUpper v1.0.0</div>
+              <div className="text-[#faf8f9] font-medium">SystemCleanUpper v1.1.0</div>
               <div>100% Offline · Open Source (MIT) · Built by lapisecek</div>
             </div>
             <Button
@@ -226,7 +226,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             value={manualExclusion}
             onChange={(e) => setManualExclusion(e.target.value)}
             placeholder="e.g. C:\Users\adamk\Projects\ImportantApp"
-            className="flex-1 h-9 bg-[#0a0a09] border border-[#2a2a27] px-3 text-[13px] font-mono text-[#faf8f9] placeholder:text-[#757570]"
+            className="flex-1 h-9 bg-[#0a0a09] border border-[#2a2a27] rounded-[6px] px-3 text-[13px] font-mono text-[#faf8f9] placeholder:text-[#757570]"
           />
           <Button
             variant="primary"
@@ -242,11 +242,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         {settings.exclusions.length === 0 ? (
-          <div className="text-[12px] text-[#a6a6a1] bg-[#0d0e0c] border border-[#232321] px-4 py-3">
+          <div className="text-[12px] text-[#a6a6a1] bg-[#0d0e0c] border border-[#232321] rounded-[6px] px-4 py-3">
             No custom exclusions configured. Core Windows OS directories are always automatically protected.
           </div>
         ) : (
-          <div className="divide-y divide-[#1d1e1b] border border-[#232321] bg-[#0d0e0c]">
+          <div className="divide-y divide-[#1d1e1b] border border-[#232321] rounded-[6px] overflow-hidden bg-[#0d0e0c]">
             {settings.exclusions.map((p) => (
               <div key={p} className="px-3.5 py-2 flex items-center justify-between gap-3 text-[12px]">
                 <span className="font-mono text-[#e5e5e4] truncate">{p}</span>
@@ -278,9 +278,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </Button>
         </div>
 
-        <div className="border border-[#232321] divide-y divide-[#1d1e1b] max-h-[300px] overflow-y-auto bg-[#0d0e0c]">
+        <div className="border border-[#232321] rounded-[6px] overflow-hidden divide-y divide-[#1d1e1b] max-h-[300px] overflow-y-auto bg-[#0d0e0c]">
           {loadingStartup && startupItems.length === 0 ? (
-            <div className="p-6 text-center text-[12px] text-[#a6a6a1]">Inspecting Windows startup registry...</div>
+            <div className="p-4 space-y-3">
+              <div className="scu-skeleton h-4 w-1/3" />
+              <div className="scu-skeleton h-4 w-1/2" />
+              <div className="scu-skeleton h-4 w-2/5" />
+            </div>
           ) : startupItems.length === 0 ? (
             <div className="p-6 text-center text-[12px] text-[#a6a6a1]">No startup entries detected.</div>
           ) : (

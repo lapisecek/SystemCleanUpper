@@ -75,7 +75,7 @@ export const DeepSystemView: React.FC<DeepSystemViewProps> = ({
                 <Layers className="w-4 h-4 text-[#f0c45a]" />
                 <h2 className="text-[15px] font-medium text-[#faf8f9]">WinSxS Component Store (DISM)</h2>
               </div>
-              <span className="text-[11px] uppercase tracking-wider text-[#a6a6a1] border border-[#2b2b28] px-1.5 py-0.5">
+              <span className="text-[11px] uppercase tracking-wider text-[#a6a6a1] border border-[#2b2b28] rounded-[4px] px-1.5 py-0.5">
                 Official DISM API
               </span>
             </div>
@@ -84,7 +84,7 @@ export const DeepSystemView: React.FC<DeepSystemViewProps> = ({
             </p>
 
             {status?.winSxS.analyzed ? (
-              <div className="mt-4 grid grid-cols-2 gap-2.5 bg-[#0d0e0c] border border-[#232321] p-3 text-[12px] tabular-nums">
+              <div className="mt-4 grid grid-cols-2 gap-2.5 bg-[#0d0e0c] border border-[#232321] rounded-[6px] p-3 text-[12px] tabular-nums">
                 <div>
                   <div className="text-[#a6a6a1]">Actual Store Size</div>
                   <div className="text-[15px] font-medium text-[#faf8f9]">
@@ -111,7 +111,7 @@ export const DeepSystemView: React.FC<DeepSystemViewProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="mt-4 bg-[#0d0e0c] border border-[#232321] p-3 text-[12px] text-[#a6a6a1]">
+              <div className="mt-4 bg-[#0d0e0c] border border-[#232321] rounded-[6px] p-3 text-[12px] text-[#a6a6a1]">
                 {status?.winSxS.rawSummary || 'Run DISM analysis to measure exact reclaimable component packages.'}
               </div>
             )}
@@ -177,7 +177,7 @@ export const DeepSystemView: React.FC<DeepSystemViewProps> = ({
             </p>
 
             {status?.vss.available ? (
-              <div className="mt-4 bg-[#0d0e0c] border border-[#232321] p-3 space-y-2 text-[12px] tabular-nums">
+              <div className="mt-4 bg-[#0d0e0c] border border-[#232321] rounded-[6px] p-3 space-y-2 text-[12px] tabular-nums">
                 {status.vss.volumes.length === 0 ? (
                   <div className="text-[#a6a6a1]">No active shadow storage allocations detected.</div>
                 ) : (
@@ -196,7 +196,7 @@ export const DeepSystemView: React.FC<DeepSystemViewProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="mt-4 bg-[#0d0e0c] border border-[#232321] p-3 text-[12px] text-[#a6a6a1]">
+              <div className="mt-4 bg-[#0d0e0c] border border-[#232321] rounded-[6px] p-3 text-[12px] text-[#a6a6a1]">
                 {status?.vss.error || 'Click Inspect Shadow Copies to query exact hidden VSS consumption.'}
               </div>
             )}
@@ -225,7 +225,7 @@ export const DeepSystemView: React.FC<DeepSystemViewProps> = ({
             <select
               value={vssCap}
               onChange={(e) => setVssCap(e.target.value)}
-              className="h-7 bg-[#0a0a09] border border-[#32322f] px-2 text-[12px] text-[#faf8f9]"
+              className="h-7 bg-[#0a0a09] border border-[#32322f] rounded-[6px] px-2 text-[12px] text-[#faf8f9]"
             >
               <option value="5GB">Cap 5 GB</option>
               <option value="10GB">Cap 10 GB</option>
@@ -278,7 +278,7 @@ export const DeepSystemView: React.FC<DeepSystemViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3 bg-[#0d0e0c] border border-[#232321] p-3 text-[12px] tabular-nums">
+          <div className="grid grid-cols-3 gap-3 bg-[#0d0e0c] border border-[#232321] rounded-[6px] p-3 text-[12px] tabular-nums">
             <div>
               <div className="text-[#a6a6a1]">hiberfil.sys</div>
               <div className="text-[16px] font-medium text-[#f0c45a] mt-0.5">
@@ -388,7 +388,7 @@ export const DeepSystemView: React.FC<DeepSystemViewProps> = ({
             <h2 className="text-[15px] font-medium text-[#faf8f9]">Upgrade Leftovers, Search Index & Logs</h2>
           </div>
 
-          <div className="divide-y divide-[#1e1f1c] border border-[#232321] bg-[#0d0e0c]">
+          <div className="divide-y divide-[#1e1f1c] border border-[#232321] rounded-[6px] overflow-hidden bg-[#0d0e0c]">
             {(status?.upgradeArtifacts ?? []).map((art) => (
               <div key={art.id} className="px-3 py-2.5 flex items-center justify-between gap-3">
                 <div className="min-w-0">
@@ -509,7 +509,7 @@ export const DeepSystemView: React.FC<DeepSystemViewProps> = ({
             No WSL2 or Docker Desktop .vhdx virtual disks detected on this user profile.
           </div>
         ) : (
-          <div className="divide-y divide-[#1e1f1c] border border-[#232321] bg-[#0d0e0c]">
+          <div className="divide-y divide-[#1e1f1c] border border-[#232321] rounded-[6px] overflow-hidden bg-[#0d0e0c]">
             {status.wslDisks.map((disk) => (
               <div key={disk.id} className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
@@ -603,11 +603,11 @@ export const DeepSystemView: React.FC<DeepSystemViewProps> = ({
         </div>
 
         {visibleDrivers.length === 0 ? (
-          <div className="bg-[#0d0e0c] border border-[#232321] p-6 text-center text-[13px] text-[#a6a6a1]">
+          <div className="bg-[#0d0e0c] border border-[#232321] rounded-[6px] p-6 text-center text-[13px] text-[#a6a6a1]">
             No superseded legacy drivers found in DriverStore. Toggle &quot;Show active drivers&quot; to inspect all installed packages.
           </div>
         ) : (
-          <div className="border border-[#232321] divide-y divide-[#1d1e1b] max-h-[340px] overflow-y-auto bg-[#0d0e0c]">
+          <div className="border border-[#232321] rounded-[6px] overflow-hidden divide-y divide-[#1d1e1b] max-h-[340px] overflow-y-auto bg-[#0d0e0c]">
             {visibleDrivers.map((drv) => {
               const canSelect = drv.isSuperseded && !drv.isActive
               const checked = selectedDrivers.has(drv.publishedName)

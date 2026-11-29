@@ -14,15 +14,14 @@ import type {
   ConfidenceLevel,
   DeleteMode,
   OrphanItem,
-  OrphanScanResult,
-  ProgressEvent
+  OrphanScanResult
 } from '@shared/types'
 import { formatBytes, formatCount, formatDaysAgo, formatDuration } from '@shared/format'
 import {
   Button,
   EmptyState,
+  LoadingPlaceholderCard,
   ModeSelector,
-  ProgressBanner,
   SectionHeader,
   SegmentedTabs,
   SurfaceCard
@@ -32,7 +31,6 @@ interface OrphanedAppsViewProps {
   result: OrphanScanResult | null
   scanning: boolean
   acting: boolean
-  progress: ProgressEvent | null
   dryRun: boolean
   onScan: (includeWindowsInstaller?: boolean) => void
   onRemoveOrphans: (
@@ -45,7 +43,6 @@ interface OrphanedAppsViewProps {
   onDeleteRegistryKey: (item: OrphanItem) => void
   onLaunchUninstaller: (uninstallString: string, appName: string) => void
   onAddExclusion: (path: string) => void
-  onCancel: () => void
 }
 
 const CONFIDENCE_STYLES: Record<ConfidenceLevel, string> = {
@@ -58,14 +55,12 @@ export const OrphanedAppsView: React.FC<OrphanedAppsViewProps> = ({
   result,
   scanning,
   acting,
-  progress,
   dryRun,
   onScan,
   onRemoveOrphans,
   onDeleteRegistryKey,
   onLaunchUninstaller,
-  onAddExclusion,
-  onCancel
+  onAddExclusion
 }) => {
   const [tab, setTab] = useState<'appdata' | 'programdata' | 'installer' | 'installed' | 'registry'>('appdata')
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
@@ -172,7 +167,12 @@ export const OrphanedAppsView: React.FC<OrphanedAppsViewProps> = ({
         }
       />
 
-      {scanning && progress && <ProgressBanner progress={progress} onCancel={onCancel} />}
+      {!result && scanning && (
+        <LoadingPlaceholderCard
+          title="Cross-referencing installed software & AppData directories..."
+          subtitle="Inspecting Uninstall registry hives, Appx packages, Windows services, and leftover user folders."
+        />
+      )}
 
       {!result && !scanning && (
         <EmptyState
@@ -217,7 +217,7 @@ export const OrphanedAppsView: React.FC<OrphanedAppsViewProps> = ({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search folder name, publisher, or path..."
-                className="w-full h-8 bg-[#0a0a09] border border-[#2a2a27] pl-8 pr-3 text-[13px] text-[#faf8f9] placeholder:text-[#757570]"
+                className="w-full h-8 bg-[#0a0a09] border border-[#2a2a27] rounded-[6px] pl-8 pr-3 text-[13px] text-[#faf8f9] placeholder:text-[#757570]"
               />
             </div>
 
@@ -227,7 +227,7 @@ export const OrphanedAppsView: React.FC<OrphanedAppsViewProps> = ({
                   <button
                     key={lvl}
                     onClick={() => setConfidenceFilter(lvl)}
-                    className={`px-2.5 h-7 border uppercase tracking-wider text-[11px] cursor-pointer ${
+                    className={`px-2.5 h-7 border rounded-[5px] uppercase tracking-wider text-[11px] cursor-pointer ${
                       confidenceFilter === lvl
                         ? 'border-[#f0c45a] bg-[#272216] text-[#f0c45a]'
                         : 'border-[#262623] bg-[#0e0f0d] text-[#a6a6a1] hover:text-[#faf8f9]'
@@ -301,11 +301,11 @@ export const OrphanedAppsView: React.FC<OrphanedAppsViewProps> = ({
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-[13px] font-medium text-[#faf8f9]">{item.name}</span>
                             <span
-                              className={`px-1.5 py-0.5 text-[10px] border uppercase tracking-wider ${CONFIDENCE_STYLES[item.confidence]}`}
+                              className={`px-1.5 py-0.5 text-[10px] border rounded-[4px] uppercase tracking-wider ${CONFIDENCE_STYLES[item.confidence]}`}
                             >
                               {item.confidence} confidence
                             </span>
-                            <span className="text-[11px] text-[#a6a6a1] border border-[#232321] px-1.5 py-0.5 uppercase">
+                            <span className="text-[11px] text-[#a6a6a1] border border-[#232321] rounded-[4px] px-1.5 py-0.5 uppercase">
                               {item.source}
                             </span>
                           </div>

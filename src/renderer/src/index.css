@@ -23,7 +23,6 @@
 }
 
 * {
-  border-radius: 0px !important;
   box-sizing: border-box;
 }
 
@@ -55,7 +54,7 @@ body,
   -webkit-app-region: no-drag;
 }
 
-/* Crisp custom scrollbars matching the obsidian palette */
+/* Crisp custom scrollbars with subtle rounding */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
@@ -68,6 +67,7 @@ body,
 ::-webkit-scrollbar-thumb {
   background: #2b2b28;
   border: 1px solid #0a0a09;
+  border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
@@ -80,7 +80,7 @@ body,
   outline-offset: 1px;
 }
 
-/* Custom square checkbox */
+/* Subtle rounded checkbox */
 input[type='checkbox'].scu-check {
   appearance: none;
   -webkit-appearance: none;
@@ -88,6 +88,7 @@ input[type='checkbox'].scu-check {
   height: 15px;
   min-width: 15px;
   border: 1px solid #454540;
+  border-radius: 3px;
   background: #0a0a09;
   cursor: pointer;
   display: inline-grid;
@@ -108,10 +109,45 @@ input[type='checkbox'].scu-check:checked::after {
   content: '';
   width: 7px;
   height: 7px;
+  border-radius: 1.5px;
   background: #040404;
 }
 
 input[type='checkbox'].scu-check:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+
+/* Minimalist indeterminate progress slider */
+@keyframes scu-indeterminate {
+  0% {
+    transform: translateX(-100%) scaleX(0.35);
+  }
+  50% {
+    transform: translateX(65%) scaleX(0.55);
+  }
+  100% {
+    transform: translateX(220%) scaleX(0.35);
+  }
+}
+
+.scu-indeterminate-bar {
+  width: 45%;
+  animation: scu-indeterminate 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* Subtle minimalist loading pulse */
+@keyframes scu-pulse {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+.scu-skeleton {
+  background: #1b1c19;
+  border-radius: 4px;
+  animation: scu-pulse 1.5s ease-in-out infinite;
 }

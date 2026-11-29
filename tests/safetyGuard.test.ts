@@ -110,4 +110,24 @@ describe('SafetyGuard — Protected OS & Exclusion Guardrails', () => {
     expect(fs.existsSync(secretFile)).toBe(true)
     expect(fs.readFileSync(secretFile, 'utf-8')).toBe('important-user-data')
   })
+
+  it('streams real-time deletion progress ticks while removing nested files', async () => {
+    const batchDir = path.join(tmpRoot, 'batch-delete')
+    fs.mkdirSync(batchDir, { recursive: true })
+    for (let i = 0; i < 20; i++) {
+      fs.writeFileSync(path.join(batchDir, `chunk-${i}.tmp`), Buffer.alloc(4096, i))
+    }
+
+    const ticks: Array<{ bytes: number; files: number; currentPath: string }> = []
+    const res = await safeDeletePermanent(batchDir, [], {
+      onProgress: (t) => ticks.push({ bytes: t.bytesFreedDelta, files: t.filesDelta, currentPath: t.currentPath })
+    })
+
+    expect(res.status).toBe('cleaned')
+    expect(res.filesRemoved).toBe(20)
+    expect(res.bytesFreed).toBe(20 * 4096)
+    expect(ticks.length).toBeGreaterThan(0)
+    expect(ticks.reduce((s, t) => s + t.bytes, 0)).toBe(20 * 4096)
+    expect(ticks.reduce((s, t) => s + t.files, 0)).toBe(20)
+  })
 })

@@ -24,8 +24,8 @@ import { formatBytes, formatCount, formatDaysAgo } from '@shared/format'
 import {
   Button,
   EmptyState,
+  LoadingPlaceholderCard,
   ModeSelector,
-  ProgressBanner,
   SectionHeader,
   SegmentedTabs,
   SurfaceCard
@@ -33,19 +33,17 @@ import {
 
 interface FileHuntersViewProps {
   scanning: boolean
-  progress: ProgressEvent | null
   defaultMinLargeMb: number
   defaultStaleDays: number
-  onCancel: () => void
+  onSetProgress: (ev: ProgressEvent | null) => void
   onRemovePaths: (paths: string[], mode: DeleteMode, category: string, totalBytes: number) => Promise<boolean>
 }
 
 export const FileHuntersView: React.FC<FileHuntersViewProps> = ({
   scanning: globalScanning,
-  progress,
   defaultMinLargeMb,
   defaultStaleDays,
-  onCancel,
+  onSetProgress,
   onRemovePaths
 }) => {
   const [tab, setTab] = useState<'large' | 'duplicates' | 'dev' | 'hygiene'>('large')
@@ -86,15 +84,40 @@ export const FileHuntersView: React.FC<FileHuntersViewProps> = ({
     const roots = scanRoot ? [scanRoot] : []
     try {
       if (tab === 'large') {
+        onSetProgress({
+          channel: 'hunters',
+          operation: 'scan',
+          phase: `Hunting files >= ${minLargeMb} MB...`,
+          cancellable: true
+        })
         const res = await window.systemCleaner.hunters.findLargeFiles(roots, minLargeMb)
         setLargeFiles(res)
       } else if (tab === 'duplicates') {
+        onSetProgress({
+          channel: 'hunters',
+          operation: 'scan',
+          phase: 'Stage 1/3: Indexing file sizes for SHA-256 duplicate analysis...',
+          percent: 5,
+          cancellable: true
+        })
         const res = await window.systemCleaner.hunters.findDuplicates(roots, Math.max(1024, minDupMb * 1024 * 1024))
         setDuplicates(res)
       } else if (tab === 'dev') {
+        onSetProgress({
+          channel: 'hunters',
+          operation: 'scan',
+          phase: 'Scanning for stale node_modules, Rust target, .venv & old installers...',
+          cancellable: true
+        })
         const res = await window.systemCleaner.hunters.findDevArtifacts(roots, staleDays)
         setDevArtifacts(res)
       } else {
+        onSetProgress({
+          channel: 'hunters',
+          operation: 'scan',
+          phase: 'Scanning empty folder trees & broken shortcuts...',
+          cancellable: true
+        })
         const [ef, bs] = await Promise.all([
           window.systemCleaner.hunters.findEmptyFolders(roots),
           window.systemCleaner.hunters.findBrokenShortcuts(roots.length > 0 ? roots : undefined)
@@ -104,6 +127,7 @@ export const FileHuntersView: React.FC<FileHuntersViewProps> = ({
       }
     } finally {
       setBusy(false)
+      onSetProgress(null)
     }
   }
 
@@ -225,7 +249,7 @@ export const FileHuntersView: React.FC<FileHuntersViewProps> = ({
               <select
                 value={minLargeMb}
                 onChange={(e) => setMinLargeMb(Number(e.target.value))}
-                className="h-7 bg-[#0a0a09] border border-[#32322f] px-2 text-[#faf8f9]"
+                className="h-7 bg-[#0a0a09] border border-[#32322f] rounded-[6px] px-2 text-[#faf8f9]"
               >
                 <option value={25}>25 MB</option>
                 <option value={50}>50 MB</option>
@@ -243,7 +267,7 @@ export const FileHuntersView: React.FC<FileHuntersViewProps> = ({
               <select
                 value={minDupMb}
                 onChange={(e) => setMinDupMb(Number(e.target.value))}
-                className="h-7 bg-[#0a0a09] border border-[#32322f] px-2 text-[#faf8f9]"
+                className="h-7 bg-[#0a0a09] border border-[#32322f] rounded-[6px] px-2 text-[#faf8f9]"
               >
                 <option value={1}>1 MB</option>
                 <option value={5}>5 MB</option>
@@ -259,7 +283,7 @@ export const FileHuntersView: React.FC<FileHuntersViewProps> = ({
               <select
                 value={staleDays}
                 onChange={(e) => setStaleDays(Number(e.target.value))}
-                className="h-7 bg-[#0a0a09] border border-[#32322f] px-2 text-[#faf8f9]"
+                className="h-7 bg-[#0a0a09] border border-[#32322f] rounded-[6px] px-2 text-[#faf8f9]"
               >
                 <option value={0}>Any age (0+ days)</option>
                 <option value={14}>14+ days</option>
@@ -277,7 +301,17 @@ export const FileHuntersView: React.FC<FileHuntersViewProps> = ({
         </Button>
       </SurfaceCard>
 
-      {isWorking && progress && <ProgressBanner progress={progress} onCancel={onCancel} />}
+      {isWorking && (
+        (tab === 'large' && !largeFiles) ||
+        (tab === 'duplicates' && !duplicates) ||
+        (tab === 'dev' && !devArtifacts) ||
+        (tab === 'hygiene' && !emptyFolders && !brokenShortcuts)
+      ) && (
+        <LoadingPlaceholderCard
+          title="Running file hunter..."
+          subtitle="Live progress and item counters are streaming in the activity bar above."
+        />
+      )}
 
       {/* TAB 1: LARGE & OLD FILES */}
       {tab === 'large' && (

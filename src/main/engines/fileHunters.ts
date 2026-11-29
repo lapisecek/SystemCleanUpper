@@ -77,9 +77,16 @@ export async function findLargeFiles(
         subdirs.push(full)
       } else if (entry.isFile()) {
         scanned++
-        if (Date.now() - lastEmit > 160) {
+        if (Date.now() - lastEmit > 140) {
           lastEmit = Date.now()
-          onProgress?.({ channel: 'hunters', phase: 'Scanning for large files...', currentPath: dirPath, filesScanned: scanned })
+          onProgress?.({
+            channel: 'hunters',
+            operation: 'scan',
+            phase: 'Scanning for large files...',
+            currentPath: dirPath,
+            filesScanned: scanned,
+            cancellable: true
+          })
         }
         try {
           const st = await fsp.lstat(toLongPath(full))
@@ -296,7 +303,13 @@ export async function findStaleDevArtifactsAndInstallers(
         if (!kind && (lowerName === 'obj' || lowerName === 'bin') && isDotnetProj) kind = 'dotnet-obj-bin'
 
         if (kind) {
-          onProgress?.({ channel: 'hunters', phase: `Measuring ${entry.name}...`, currentPath: full })
+          onProgress?.({
+            channel: 'hunters',
+            operation: 'scan',
+            phase: `Measuring ${entry.name}...`,
+            currentPath: full,
+            cancellable: true
+          })
           const m = await safeMeasurePath(full, { exclusions, signal, maxDepth: 16 })
           const daysOld = Math.max(0, Math.floor((now - (m.latestMtimeMs || now)) / (24 * 60 * 60 * 1000)))
           if (daysOld >= minStaleDays && m.sizeBytes >= 1024 * 1024) {
@@ -352,15 +365,30 @@ export async function findStaleDevArtifactsAndInstallers(
 export async function findEmptyFolders(
   rootPaths: string[],
   exclusions: string[],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onProgress?: (ev: ProgressEvent) => void
 ): Promise<EmptyFolderEntry[]> {
   const emptyList: EmptyFolderEntry[] = []
   const exclLower = exclusions.filter(Boolean).map((e) => normalizeWinPath(e).toLowerCase())
+  let dirsChecked = 0
+  let lastEmit = 0
 
   const isEmptyRecursive = async (dirPath: string, depth: number, isRoot: boolean): Promise<boolean> => {
     if (signal?.aborted || depth > 18) return false
     const lower = dirPath.toLowerCase()
     if (exclLower.some((ex) => lower === ex || lower.startsWith(`${ex}\\`))) return false
+    dirsChecked++
+    if (Date.now() - lastEmit > 140) {
+      lastEmit = Date.now()
+      onProgress?.({
+        channel: 'hunters',
+        operation: 'scan',
+        phase: 'Scanning for empty folder trees...',
+        currentPath: dirPath,
+        filesScanned: dirsChecked,
+        cancellable: true
+      })
+    }
 
     let entries: fs.Dirent[]
     try {

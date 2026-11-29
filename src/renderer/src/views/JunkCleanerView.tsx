@@ -13,15 +13,14 @@ import type {
   DeleteMode,
   JunkCategoryId,
   JunkScanResult,
-  JunkTargetResult,
-  ProgressEvent
+  JunkTargetResult
 } from '@shared/types'
 import { formatBytes, formatCount, formatDuration } from '@shared/format'
 import {
   Button,
   EmptyState,
+  LoadingPlaceholderCard,
   ModeSelector,
-  ProgressBanner,
   RiskBadge,
   SectionHeader,
   SurfaceCard
@@ -54,24 +53,20 @@ interface JunkCleanerViewProps {
   result: JunkScanResult | null
   scanning: boolean
   cleaning: boolean
-  progress: ProgressEvent | null
   dryRun: boolean
   defaultMode: DeleteMode
   onScan: () => void
   onClean: (targetIds: string[], mode: DeleteMode, totalBytes: number) => void
-  onCancel: () => void
 }
 
 export const JunkCleanerView: React.FC<JunkCleanerViewProps> = ({
   result,
   scanning,
   cleaning,
-  progress,
   dryRun,
   defaultMode,
   onScan,
-  onClean,
-  onCancel
+  onClean
 }) => {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [expandedTargets, setExpandedTargets] = useState<Set<string>>(new Set())
@@ -186,7 +181,12 @@ export const JunkCleanerView: React.FC<JunkCleanerViewProps> = ({
         }
       />
 
-      {(scanning || cleaning) && progress && <ProgressBanner progress={progress} onCancel={onCancel} />}
+      {!result && scanning && (
+        <LoadingPlaceholderCard
+          title="Scanning Windows & application cache targets..."
+          subtitle="Measuring temporary folders, GPU shader caches, browser profiles, creative & developer stores."
+        />
+      )}
 
       {!result && !scanning && (
         <EmptyState
@@ -213,7 +213,7 @@ export const JunkCleanerView: React.FC<JunkCleanerViewProps> = ({
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Filter targets or paths..."
-                  className="w-full h-8 bg-[#0a0a09] border border-[#2a2a27] pl-8 pr-3 text-[13px] text-[#faf8f9] placeholder:text-[#757570]"
+                  className="w-full h-8 bg-[#0a0a09] border border-[#2a2a27] rounded-[6px] pl-8 pr-3 text-[13px] text-[#faf8f9] placeholder:text-[#757570]"
                 />
               </div>
               <label className="inline-flex items-center gap-2 text-[12px] text-[#d6d6d5] cursor-pointer select-none">

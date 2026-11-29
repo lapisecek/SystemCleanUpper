@@ -17,6 +17,7 @@ interface QuarantineViewProps {
   vaultPath: string
   logs: AuditLogEntry[]
   autoExpireDays: number
+  busy?: boolean
   onRestore: (record: QuarantineRecord) => void
   onPurge: (record: QuarantineRecord) => void
   onPurgeExpired: () => void
@@ -31,6 +32,7 @@ export const QuarantineView: React.FC<QuarantineViewProps> = ({
   vaultPath,
   logs,
   autoExpireDays,
+  busy = false,
   onRestore,
   onPurge,
   onPurgeExpired,
@@ -49,16 +51,16 @@ export const QuarantineView: React.FC<QuarantineViewProps> = ({
         subtitle="Zero-regret Scream-Test recovery vault for quarantined AppData, Windows Installer patches, and duplicate files — plus full exportable cleanup history."
         actions={
           <>
-            <Button variant="secondary" onClick={onCreateRestorePoint}>
+            <Button variant="secondary" onClick={onCreateRestorePoint} disabled={busy}>
               <Shield className="w-3.5 h-3.5" />
               Create Restore Point
             </Button>
             {tab === 'vault' && records.length > 0 && (
               <>
-                <Button variant="secondary" onClick={onPurgeExpired}>
+                <Button variant="secondary" onClick={onPurgeExpired} disabled={busy}>
                   Purge &gt;{autoExpireDays}d Old
                 </Button>
-                <Button variant="danger" onClick={onPurgeAll}>
+                <Button variant="danger" onClick={onPurgeAll} disabled={busy}>
                   <Trash2 className="w-3.5 h-3.5" />
                   Empty Vault ({formatBytes(totalVaultBytes)})
                 </Button>

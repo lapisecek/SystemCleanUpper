@@ -144,17 +144,30 @@ export const SquarifiedTreemap: React.FC<{
       if (isHovered) fill = '#292721'
       if (isSelected) fill = '#332b1a'
 
+      const rx = r.x + 1.5
+      const ry = r.y + 1.5
+      const rw = Math.max(0, r.w - 3)
+      const rh = Math.max(0, r.h - 3)
+      const rad = rw > 12 && rh > 12 ? 3 : 0
+
+      ctx.beginPath()
+      ctx.roundRect(rx, ry, rw, rh, rad)
       ctx.fillStyle = fill
-      ctx.fillRect(r.x + 1, r.y + 1, Math.max(0, r.w - 2), Math.max(0, r.h - 2))
+      ctx.fill()
 
       ctx.strokeStyle = isSelected ? '#f0c45a' : isHovered ? '#ece8df' : r.rank === 0 ? '#4d4124' : '#262623'
       ctx.lineWidth = isSelected || isHovered ? 1.5 : 1
-      ctx.strokeRect(r.x + 0.5, r.y + 0.5, Math.max(0, r.w - 1), Math.max(0, r.h - 1))
+      ctx.stroke()
 
-      // Subtle amber top accent bar on top 3 heaviest blocks
-      if (r.rank === 0 && r.w > 24 && r.h > 14) {
+      // Subtle amber top accent bar on heaviest block
+      if (r.rank === 0 && rw > 24 && rh > 14) {
+        ctx.save()
+        ctx.beginPath()
+        ctx.roundRect(rx, ry, rw, rh, rad)
+        ctx.clip()
         ctx.fillStyle = '#f0c45a'
-        ctx.fillRect(r.x + 1, r.y + 1, Math.max(0, r.w - 2), 2)
+        ctx.fillRect(rx, ry, rw, 2)
+        ctx.restore()
       }
 
       // Draw crisp labels when block has adequate room
@@ -188,7 +201,7 @@ export const SquarifiedTreemap: React.FC<{
   }
 
   return (
-    <div ref={containerRef} className="relative w-full h-[360px] bg-[#0a0a09] border border-[#232321] select-none">
+    <div ref={containerRef} className="relative w-full h-[360px] bg-[#0a0a09] border border-[#232321] rounded-[8px] overflow-hidden select-none">
       <canvas
         ref={canvasRef}
         style={{ width: dims.width, height: dims.height }}
@@ -217,7 +230,7 @@ export const SquarifiedTreemap: React.FC<{
 
       {hovered && (
         <div
-          className="pointer-events-none absolute z-20 bg-[#121311] border border-[#3d3522] px-3 py-2 shadow-xl max-w-[340px]"
+          className="pointer-events-none absolute z-20 bg-[#121311] border border-[#3d3522] rounded-[8px] px-3 py-2 shadow-xl max-w-[340px]"
           style={{
             left: Math.min(dims.width - 280, Math.max(8, hovered.mx + 14)),
             top: Math.min(dims.height - 80, Math.max(8, hovered.my + 14))

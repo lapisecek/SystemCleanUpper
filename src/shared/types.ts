@@ -392,12 +392,16 @@ export interface AppSettings {
 }
 
 export interface ProgressEvent {
-  channel: 'junk' | 'orphans' | 'disk' | 'hunters' | 'deep' | 'clean'
+  channel: 'junk' | 'orphans' | 'disk' | 'hunters' | 'deep' | 'clean' | 'quarantine' | 'system'
+  operation?: 'scan' | 'delete' | 'quarantine' | 'recycle' | 'restore' | 'system' | 'loading'
   phase: string
   currentPath?: string
   bytesFound?: number
+  bytesTotal?: number
   filesScanned?: number
+  itemsTotal?: number
   percent?: number
+  cancellable?: boolean
 }
 
 export interface DeepActionResult {

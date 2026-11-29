@@ -3,7 +3,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
-import type { QuarantineRecord } from '../../shared/types'
+import type { ProgressEvent, QuarantineRecord } from '../../shared/types'
 import {
   normalizeWinPath,
   safeDeletePermanent,
@@ -209,12 +209,26 @@ export class QuarantineManager {
     }
   }
 
-  async purgeExpired(days: number): Promise<{ purgedCount: number; bytesFreed: number }> {
+  async purgeExpired(
+    days: number,
+    onProgress?: (ev: ProgressEvent) => void
+  ): Promise<{ purgedCount: number; bytesFreed: number }> {
     const cutoff = Date.now() - days * 24 * 60 * 60 * 1000
     const expired = this.records.filter((r) => new Date(r.createdAt).getTime() < cutoff)
     let purgedCount = 0
     let bytesFreed = 0
-    for (const rec of expired) {
+    for (let i = 0; i < expired.length; i++) {
+      const rec = expired[i]
+      onProgress?.({
+        channel: 'quarantine',
+        operation: 'delete',
+        phase: `Purging expired vault item ${i + 1} of ${expired.length}...`,
+        currentPath: rec.originalPath,
+        bytesFound: bytesFreed,
+        filesScanned: purgedCount,
+        itemsTotal: expired.length,
+        percent: Math.round(((i + 1) / Math.max(1, expired.length)) * 100)
+      })
       const res = await this.purge(rec.id)
       if (res.success) {
         purgedCount++
@@ -224,12 +238,25 @@ export class QuarantineManager {
     return { purgedCount, bytesFreed }
   }
 
-  async purgeAll(): Promise<{ purgedCount: number; bytesFreed: number }> {
-    const allIds = this.records.map((r) => r.id)
+  async purgeAll(
+    onProgress?: (ev: ProgressEvent) => void
+  ): Promise<{ purgedCount: number; bytesFreed: number }> {
+    const snapshot = [...this.records]
     let purgedCount = 0
     let bytesFreed = 0
-    for (const id of allIds) {
-      const res = await this.purge(id)
+    for (let i = 0; i < snapshot.length; i++) {
+      const rec = snapshot[i]
+      onProgress?.({
+        channel: 'quarantine',
+        operation: 'delete',
+        phase: `Emptying Quarantine Vault (${i + 1}/${snapshot.length})...`,
+        currentPath: rec.originalPath,
+        bytesFound: bytesFreed,
+        filesScanned: purgedCount,
+        itemsTotal: snapshot.length,
+        percent: Math.round(((i + 1) / Math.max(1, snapshot.length)) * 100)
+      })
+      const res = await this.purge(rec.id)
       if (res.success) {
         purgedCount++
         bytesFreed += res.bytesFreed

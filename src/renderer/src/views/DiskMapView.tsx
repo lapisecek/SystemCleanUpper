@@ -12,13 +12,13 @@ import {
   Play,
   Trash2
 } from 'lucide-react'
-import type { DeleteMode, DiskMapNode, DiskScanResult, DriveInfo, ProgressEvent } from '@shared/types'
+import type { DeleteMode, DiskMapNode, DiskScanResult, DriveInfo } from '@shared/types'
 import { formatBytes, formatCount, formatDuration } from '@shared/format'
 import {
   Button,
   EmptyState,
+  LoadingPlaceholderCard,
   ModeSelector,
-  ProgressBanner,
   SectionHeader,
   SegmentedTabs,
   SurfaceCard
@@ -30,9 +30,7 @@ interface DiskMapViewProps {
   username?: string
   result: DiskScanResult | null
   scanning: boolean
-  progress: ProgressEvent | null
   onAnalyze: (rootPath: string) => void
-  onCancel: () => void
   onRemovePath: (targetPath: string, mode: DeleteMode, sizeBytes: number) => void
   onCompressNtfs: (folderPath: string) => void
   onAddExclusion: (path: string) => void
@@ -43,9 +41,7 @@ export const DiskMapView: React.FC<DiskMapViewProps> = ({
   username,
   result,
   scanning,
-  progress,
   onAnalyze,
-  onCancel,
   onRemovePath,
   onCompressNtfs,
   onAddExclusion
@@ -106,7 +102,7 @@ export const DiskMapView: React.FC<DiskMapViewProps> = ({
             <select
               value={targetPath}
               onChange={(e) => setTargetPath(e.target.value)}
-              className="h-9 bg-[#121311] border border-[#32322f] px-3 text-[13px] text-[#faf8f9]"
+              className="h-9 bg-[#121311] border border-[#32322f] rounded-[6px] px-3 text-[13px] text-[#faf8f9]"
             >
               {drives.map((d) => (
                 <option key={d.root} value={d.root}>
@@ -135,7 +131,13 @@ export const DiskMapView: React.FC<DiskMapViewProps> = ({
         }
       />
 
-      {scanning && progress && <ProgressBanner progress={progress} onCancel={onCancel} />}
+      {!result && scanning && (
+        <LoadingPlaceholderCard
+          title={`Mapping storage hierarchy for ${targetPath}...`}
+          subtitle="Running parallel multi-threaded directory scan for treemap, largest files, and extension breakdown."
+          rows={6}
+        />
+      )}
 
       {!result && !scanning && (
         <EmptyState
@@ -170,7 +172,7 @@ export const DiskMapView: React.FC<DiskMapViewProps> = ({
                       setDrillStack(next)
                       setSelectedNode(node)
                     }}
-                    className={`px-1.5 py-0.5 cursor-pointer transition-colors ${
+                    className={`px-1.5 py-0.5 rounded-[4px] cursor-pointer transition-colors ${
                       idx === drillStack.length - 1
                         ? 'text-[#f0c45a] font-medium bg-[#272216]'
                         : 'text-[#d6d6d5] hover:text-[#faf8f9]'
@@ -225,7 +227,7 @@ export const DiskMapView: React.FC<DiskMapViewProps> = ({
 
           {/* Selected Node Detail Strip */}
           {selectedNode && (
-            <div className="px-4 py-2 bg-[#121311] border border-[#232321] flex items-center justify-between gap-4 text-[12px]">
+            <div className="px-4 py-2 bg-[#121311] border border-[#232321] rounded-[6px] flex items-center justify-between gap-4 text-[12px]">
               <div className="min-w-0 flex items-center gap-2">
                 {selectedNode.isDir ? (
                   <Folder className="w-3.5 h-3.5 text-[#f0c45a] shrink-0" />
@@ -279,9 +281,9 @@ export const DiskMapView: React.FC<DiskMapViewProps> = ({
                             <span className="text-[#a6a6a1] text-[11px]">({pct.toFixed(1)}%)</span>
                           </span>
                         </div>
-                        <div className="mt-1.5 h-1 bg-[#1e1f1c] w-full">
+                        <div className="mt-1.5 h-1 bg-[#1e1f1c] w-full rounded-full overflow-hidden">
                           <div
-                            className={`h-full ${idx === 0 ? 'bg-[#f0c45a]' : 'bg-[#6b6b66]'}`}
+                            className={`h-full rounded-full ${idx === 0 ? 'bg-[#f0c45a]' : 'bg-[#6b6b66]'}`}
                             style={{ width: `${Math.min(100, Math.max(1, pct))}%` }}
                           />
                         </div>
@@ -343,9 +345,9 @@ export const DiskMapView: React.FC<DiskMapViewProps> = ({
                   return (
                     <div key={ext.extension} className="px-4 py-2.5 flex items-center gap-4 text-[13px]">
                       <span className="w-24 font-mono text-[#faf8f9] font-medium truncate">{ext.extension}</span>
-                      <div className="flex-1 h-1.5 bg-[#1e1f1c]">
+                      <div className="flex-1 h-1.5 bg-[#1e1f1c] rounded-full overflow-hidden">
                         <div
-                          className={`h-full ${i === 0 ? 'bg-[#f0c45a]' : 'bg-[#ece8df]'}`}
+                          className={`h-full rounded-full ${i === 0 ? 'bg-[#f0c45a]' : 'bg-[#ece8df]'}`}
                           style={{ width: `${Math.min(100, Math.max(1, pct))}%` }}
                         />
                       </div>
