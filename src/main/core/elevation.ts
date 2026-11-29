@@ -73,6 +73,7 @@ export interface ElevatedJobPayload {
     | 'quarantine-elevated-files'
     | 'delete-elevated-paths'
     | 'delete-registry-uninstall-key'
+    | 'toggle-startup-entry'
   params?: Record<string, unknown>
 }
 

@@ -1,6 +1,7 @@
 node_modules/
 out/
 dist/
+dist-release/
 .vite/
 *.log
 npm-debug.log*

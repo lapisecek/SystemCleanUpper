@@ -33,6 +33,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [manualExclusion, setManualExclusion] = useState('')
   const [startupItems, setStartupItems] = useState<StartupEntry[]>([])
   const [loadingStartup, setLoadingStartup] = useState(false)
+  const [togglingStartupId, setTogglingStartupId] = useState<string | null>(null)
 
   const loadStartup = async (): Promise<void> => {
     setLoadingStartup(true)
@@ -49,12 +50,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }, [])
 
   const handleToggleStartup = async (entry: StartupEntry): Promise<void> => {
-    const res = await window.systemCleaner.startup.toggle(entry, !entry.enabled)
-    if (res.success) {
-      onNotify('success', 'Startup Entry Updated', res.message)
-      loadStartup()
-    } else {
-      onNotify('warning', 'Permission Required', res.message)
+    setTogglingStartupId(entry.id)
+    try {
+      const res = await window.systemCleaner.startup.toggle(entry, !entry.enabled)
+      if (res.success) {
+        onNotify('success', 'Startup Entry Updated', res.message)
+        await loadStartup()
+      } else {
+        onNotify('warning', 'Startup Update Failed', res.message)
+      }
+    } finally {
+      setTogglingStartupId(null)
     }
   }
 
@@ -189,7 +195,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="pt-4 border-t border-[#232321] flex items-center justify-between text-[12px] text-[#a6a6a1]">
             <div>
-              <div className="text-[#faf8f9] font-medium">SystemCleanUpper v1.1.1</div>
+              <div className="text-[#faf8f9] font-medium">SystemCleanUpper v1.1.2</div>
               <div>100% Offline · Open Source (MIT) · Built by lapisecek</div>
             </div>
             <Button
@@ -304,6 +310,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <Button
                   variant={item.enabled ? 'secondary' : 'amber'}
                   size="sm"
+                  loading={togglingStartupId === item.id}
+                  disabled={togglingStartupId !== null}
                   onClick={() => handleToggleStartup(item)}
                 >
                   {item.enabled ? 'Disable' : 'Re-enable'}

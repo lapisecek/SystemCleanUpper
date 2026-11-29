@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import type { StartupEntry } from '../../shared/types'
-import { runPowerShell } from '../core/elevation'
+import { runElevatedJob, runPowerShell } from '../core/elevation'
 
 interface RawStartupRow {
   Name: string
@@ -17,14 +17,17 @@ export async function listStartupEntries(): Promise<StartupEntry[]> {
   const script = `
     $items = @()
     $specs = @(
-      @{ Hive = [Microsoft.Win32.Registry]::CurrentUser;  Sub = 'Software\\Microsoft\\Windows\\CurrentVersion\\Run'; Loc = 'HKCU-Run'; Enabled = $true; Reg = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' },
-      @{ Hive = [Microsoft.Win32.Registry]::CurrentUser;  Sub = 'Software\\SystemCleanUpper\\DisabledRun\\HKCU';     Loc = 'HKCU-Run'; Enabled = $false; Reg = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' },
-      @{ Hive = [Microsoft.Win32.Registry]::LocalMachine; Sub = 'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run'; Loc = 'HKLM-Run'; Enabled = $true; Reg = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run' },
-      @{ Hive = [Microsoft.Win32.Registry]::LocalMachine; Sub = 'SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run'; Loc = 'HKLM-Run32'; Enabled = $true; Reg = 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run' }
+      @{ Hive = [Microsoft.Win32.RegistryHive]::CurrentUser;  Sub = 'Software\\Microsoft\\Windows\\CurrentVersion\\Run'; Loc = 'HKCU-Run'; Enabled = $true; Reg = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' },
+      @{ Hive = [Microsoft.Win32.RegistryHive]::CurrentUser;  Sub = 'Software\\SystemCleanUpper\\DisabledRun\\HKCU';     Loc = 'HKCU-Run'; Enabled = $false; Reg = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' },
+      @{ Hive = [Microsoft.Win32.RegistryHive]::LocalMachine; Sub = 'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run'; Loc = 'HKLM-Run'; Enabled = $true; Reg = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run' },
+      @{ Hive = [Microsoft.Win32.RegistryHive]::LocalMachine; Sub = 'SOFTWARE\\SystemCleanUpper\\DisabledRun\\HKLM';     Loc = 'HKLM-Run'; Enabled = $false; Reg = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run' },
+      @{ Hive = [Microsoft.Win32.RegistryHive]::LocalMachine; Sub = 'SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run'; Loc = 'HKLM-Run32'; Enabled = $true; Reg = 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run' },
+      @{ Hive = [Microsoft.Win32.RegistryHive]::LocalMachine; Sub = 'SOFTWARE\\SystemCleanUpper\\DisabledRun\\HKLM32';   Loc = 'HKLM-Run32'; Enabled = $false; Reg = 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run' }
     )
     foreach ($s in $specs) {
       try {
-        $key = $s.Hive.OpenSubKey($s.Sub, $false)
+        $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($s.Hive, [Microsoft.Win32.RegistryView]::Registry64)
+        $key = $base.OpenSubKey($s.Sub, $false)
         if ($null -ne $key) {
           foreach ($name in $key.GetValueNames()) {
             if (-not $name) { continue }
@@ -39,6 +42,7 @@ export async function listStartupEntries(): Promise<StartupEntry[]> {
           }
           $key.Close()
         }
+        $base.Close()
       } catch {}
     }
     ConvertTo-Json -InputObject $items -Compress
@@ -67,75 +71,134 @@ export async function listStartupEntries(): Promise<StartupEntry[]> {
     // ignore
   }
 
-  // Also include User Startup folder items
-  const userStartup = path.join(
-    process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'),
-    'Microsoft',
-    'Windows',
-    'Start Menu',
-    'Programs',
-    'Startup'
-  )
-  if (fs.existsSync(userStartup)) {
+  // Include User & Common Startup folder items
+  const startupFolders: Array<{ dir: string; location: StartupEntry['location'] }> = [
+    {
+      dir: path.join(
+        process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'),
+        'Microsoft',
+        'Windows',
+        'Start Menu',
+        'Programs',
+        'Startup'
+      ),
+      location: 'Startup-User'
+    },
+    {
+      dir: path.join(
+        process.env.ProgramData || 'C:\\ProgramData',
+        'Microsoft',
+        'Windows',
+        'Start Menu',
+        'Programs',
+        'Startup'
+      ),
+      location: 'Startup-Common'
+    }
+  ]
+
+  for (const folder of startupFolders) {
+    if (!fs.existsSync(folder.dir)) continue
     try {
-      for (const file of fs.readdirSync(userStartup)) {
+      for (const file of fs.readdirSync(folder.dir)) {
         if (file.toLowerCase() === 'desktop.ini') continue
-        const full = path.join(userStartup, file)
-        const isDisabled = file.endsWith('.disabled')
+        const full = path.join(folder.dir, file)
+        const isDisabled = file.toLowerCase().endsWith('.disabled')
         entries.push({
-          id: crypto.createHash('sha1').update(full.toLowerCase()).digest('hex').slice(0, 12),
+          id: crypto.createHash('sha1').update(`${folder.location}::${full.toLowerCase()}`).digest('hex').slice(0, 12),
           name: file.replace(/\.disabled$/i, ''),
           command: full,
-          location: 'Startup-User',
+          location: folder.location,
           filePath: full,
           enabled: !isDisabled
         })
       }
-    } catch {}
+    } catch {
+      // ignore
+    }
   }
 
   return entries.sort((a, b) => a.name.localeCompare(b.name))
 }
 
-export async function toggleStartupEntry(entry: StartupEntry, enable: boolean): Promise<{ success: boolean; message: string }> {
+export async function toggleStartupEntry(
+  entry: StartupEntry,
+  enable: boolean
+): Promise<{ success: boolean; message: string }> {
   if (entry.filePath) {
+    if (entry.location === 'Startup-Common') {
+      const jobRes = await runElevatedJob({
+        action: 'toggle-startup-entry',
+        params: {
+          location: entry.location,
+          name: entry.name,
+          command: entry.command,
+          filePath: entry.filePath,
+          enable
+        }
+      })
+      return { success: jobRes.success, message: jobRes.message }
+    }
+
     try {
       const target = enable
         ? entry.filePath.replace(/\.disabled$/i, '')
         : entry.filePath.endsWith('.disabled')
           ? entry.filePath
           : `${entry.filePath}.disabled`
-      fs.renameSync(entry.filePath, target)
+      if (entry.filePath !== target) {
+        fs.renameSync(entry.filePath, target)
+      }
       return { success: true, message: `${enable ? 'Enabled' : 'Disabled'} ${entry.name}.` }
     } catch (err) {
       return { success: false, message: (err as Error).message }
     }
   }
 
-  if (entry.location !== 'HKCU-Run') {
-    return {
-      success: false,
-      message: 'Machine-wide HKLM startup entries require running as Administrator.'
-    }
+  // Machine-wide HKLM entries run through our elevated worker (runs directly without UAC if already Admin, or prompts UAC on demand)
+  if (entry.location === 'HKLM-Run' || entry.location === 'HKLM-Run32') {
+    const jobRes = await runElevatedJob({
+      action: 'toggle-startup-entry',
+      params: {
+        location: entry.location,
+        name: entry.name,
+        command: entry.command,
+        enable
+      }
+    })
+    return { success: jobRes.success, message: jobRes.message }
   }
 
-  const nameEsc = entry.name.replace(/'/g, "''")
-  const cmdEsc = entry.command.replace(/'/g, "''")
-  const activeKey = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
-  const disabledKey = 'HKCU:\\Software\\SystemCleanUpper\\DisabledRun\\HKCU'
-
-  const script = enable
-    ? `
-      Set-ItemProperty -Path '${activeKey}' -Name '${nameEsc}' -Value '${cmdEsc}'
-      Remove-ItemProperty -Path '${disabledKey}' -Name '${nameEsc}' -ErrorAction SilentlyContinue
-      Write-Output 'OK'
-    `
-    : `
-      if (-not (Test-Path '${disabledKey}')) { New-Item -Path '${disabledKey}' -Force | Out-Null }
-      Set-ItemProperty -Path '${disabledKey}' -Name '${nameEsc}' -Value '${cmdEsc}'
-      Remove-ItemProperty -Path '${activeKey}' -Name '${nameEsc}' -ErrorAction SilentlyContinue
-      Write-Output 'OK'
-    `
+  // User-scoped HKCU-Run uses .NET RegistryKey API directly (handles special chars like backslashes in value names safely)
+  const payloadJson = JSON.stringify({ name: entry.name, command: entry.command, enable })
+  const payloadB64 = Buffer.from(payloadJson, 'utf-8').toString('base64')
+  const script = `
+    $data = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${payloadB64}')) | ConvertFrom-Json
+    $activeSub = 'Software\\Microsoft\\Windows\\CurrentVersion\\Run'
+    $disabledSub = 'Software\\SystemCleanUpper\\DisabledRun\\HKCU'
+    $hkcu = [Microsoft.Win32.Registry]::CurrentUser
+    if ($data.enable) {
+      $activeKey = $hkcu.OpenSubKey($activeSub, $true)
+      if ($null -eq $activeKey) { $activeKey = $hkcu.CreateSubKey($activeSub) }
+      $activeKey.SetValue($data.name, $data.command, [Microsoft.Win32.RegistryValueKind]::String)
+      $activeKey.Close()
+      $disKey = $hkcu.OpenSubKey($disabledSub, $true)
+      if ($null -ne $disKey) {
+        $disKey.DeleteValue($data.name, $false)
+        $disKey.Close()
+      }
+    } else {
+      $disKey = $hkcu.CreateSubKey($disabledSub)
+      $disKey.SetValue($data.name, $data.command, [Microsoft.Win32.RegistryValueKind]::String)
+      $disKey.Close()
+      $activeKey = $hkcu.OpenSubKey($activeSub, $true)
+      if ($null -ne $activeKey) {
+        $activeKey.DeleteValue($data.name, $false)
+        $activeKey.Close()
+      }
+    }
+    Write-Output 'OK'
+  `
 
   const res = await runPowerShell(script, 10000)
   return {

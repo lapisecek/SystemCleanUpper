@@ -524,6 +524,70 @@ try {
       Write-JobResult -Success ($LASTEXITCODE -eq 0) -Message "Backed up to $backupFile and removed broken uninstall entry." -Output $delOut
     }
 
+    'toggle-startup-entry' {
+      $loc = [string]$params.location
+      $name = [string]$params.name
+      $command = [string]$params.command
+      $filePath = [string]$params.filePath
+      $enable = [bool]$params.enable
+
+      if ($filePath) {
+        if (-not (Test-Path -LiteralPath $filePath)) {
+          throw "Startup file not found: $filePath"
+        }
+        $target = if ($enable) { $filePath -replace '\.disabled$', '' } elseif ($filePath -match '\.disabled$') { $filePath } else { "$filePath.disabled" }
+        if ($filePath -ne $target) {
+          Move-Item -LiteralPath $filePath -Destination $target -Force
+        }
+        Write-JobResult -Success $true -Message "$(if ($enable) { 'Enabled' } else { 'Disabled' }) startup item `"$name`"."
+        exit 0
+      }
+
+      switch ($loc) {
+        'HKLM-Run' {
+          $activeSub = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
+          $disabledSub = 'SOFTWARE\SystemCleanUpper\DisabledRun\HKLM'
+        }
+        'HKLM-Run32' {
+          $activeSub = 'SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run'
+          $disabledSub = 'SOFTWARE\SystemCleanUpper\DisabledRun\HKLM32'
+        }
+        default {
+          throw "Unsupported elevated startup location: $loc"
+        }
+      }
+
+      $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+      try {
+        if ($enable) {
+          $activeKey = $hklm.OpenSubKey($activeSub, $true)
+          if ($null -eq $activeKey) { $activeKey = $hklm.CreateSubKey($activeSub) }
+          $activeKey.SetValue($name, $command, [Microsoft.Win32.RegistryValueKind]::String)
+          $activeKey.Close()
+
+          $disKey = $hklm.OpenSubKey($disabledSub, $true)
+          if ($null -ne $disKey) {
+            $disKey.DeleteValue($name, $false)
+            $disKey.Close()
+          }
+        } else {
+          $disKey = $hklm.CreateSubKey($disabledSub)
+          $disKey.SetValue($name, $command, [Microsoft.Win32.RegistryValueKind]::String)
+          $disKey.Close()
+
+          $activeKey = $hklm.OpenSubKey($activeSub, $true)
+          if ($null -ne $activeKey) {
+            $activeKey.DeleteValue($name, $false)
+            $activeKey.Close()
+          }
+        }
+      } finally {
+        $hklm.Close()
+      }
+
+      Write-JobResult -Success $true -Message "$(if ($enable) { 'Enabled' } else { 'Disabled' }) startup item `"$name`"."
+    }
+
     default {
       Write-JobResult -Success $false -Message "Unknown elevated action: $action"
     }
