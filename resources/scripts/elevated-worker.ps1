@@ -39,6 +39,104 @@ function Get-DirectoryBytes {
   }
 }
 
+function Get-VssSnapshotPayload {
+  $volMap = @{}
+  try {
+    Get-CimInstance Win32_Volume -ErrorAction SilentlyContinue | ForEach-Object {
+      if ($_.DeviceID -and $_.DriveLetter) {
+        $volMap[$_.DeviceID.TrimEnd('\').ToUpper()] = $_.DriveLetter
+      }
+    }
+  } catch {}
+
+  $volumes = @()
+  try {
+    $ssList = @(Get-CimInstance Win32_ShadowStorage -ErrorAction SilentlyContinue)
+    foreach ($ss in $ssList) {
+      $devId = ''
+      if ($ss.Volume -and $ss.Volume.DeviceID) {
+        $devId = [string]$ss.Volume.DeviceID
+      }
+      $normKey = $devId.TrimEnd('\').ToUpper()
+      $label = if ($volMap.ContainsKey($normKey)) { $volMap[$normKey] } else { $devId }
+      $used = [long]$ss.UsedSpace
+      $alloc = [long]$ss.AllocatedSpace
+      $rawMax = [uint64]$ss.MaxSpace
+      $unbounded = ($rawMax -ge [uint64]9223372036854775807) -or ($rawMax -eq [uint64]0)
+      $volumes += @{
+        volume         = $label
+        usedBytes      = $used
+        allocatedBytes = $alloc
+        maxBytes       = if ($unbounded) { $null } else { [long]$rawMax }
+        maxUnbounded   = $unbounded
+      }
+    }
+  } catch {}
+
+  $shadows = @()
+  try {
+    $scList = @(Get-CimInstance Win32_ShadowCopy -ErrorAction SilentlyContinue)
+    foreach ($sc in $scList) {
+      $vKey = ([string]$sc.VolumeName).TrimEnd('\').ToUpper()
+      $vLabel = if ($volMap.ContainsKey($vKey)) { "$($volMap[$vKey])\" } else { [string]$sc.VolumeName }
+      $dt = ''
+      try {
+        if ($sc.InstallDate -is [DateTime]) {
+          $dt = $sc.InstallDate.ToUniversalTime().ToString('o')
+        } elseif ($sc.InstallDate) {
+          $dt = [string]$sc.InstallDate
+        }
+      } catch { $dt = [string]$sc.InstallDate }
+      $shadows += @{
+        id                 = [string]$sc.ID
+        volume             = $vLabel
+        createdAt          = $dt
+        originatingMachine = [string]$sc.OriginatingMachine
+      }
+    }
+  } catch {}
+
+  $rps = @()
+  try {
+    $rps = @(Get-ComputerRestorePoint -ErrorAction SilentlyContinue | ForEach-Object {
+      $isoTime = [string]$_.CreationTime
+      try {
+        if ($_.CreationTime) {
+          $parsedDt = [System.Management.ManagementDateTimeConverter]::ToDateTime([string]$_.CreationTime)
+          $isoTime = $parsedDt.ToUniversalTime().ToString('o')
+        }
+      } catch {}
+      @{
+        sequenceNumber = [int]$_.SequenceNumber
+        description    = [string]$_.Description
+        creationTime   = $isoTime
+        type           = [string]$_.RestorePointType
+      }
+    })
+  } catch {}
+
+  $storageOut = (& vssadmin.exe list shadowstorage 2>&1 | Out-String)
+  $shadowsOut = (& vssadmin.exe list shadows 2>&1 | Out-String)
+
+  return @{
+    volumes       = $volumes
+    shadows       = $shadows
+    restorePoints = $rps
+    storageRaw    = $storageOut
+    shadowsRaw    = $shadowsOut
+  }
+}
+
+function Get-VssTotalUsedBytes {
+  $sum = [long]0
+  try {
+    Get-CimInstance Win32_ShadowStorage -ErrorAction SilentlyContinue | ForEach-Object {
+      $sum += [long]$_.UsedSpace
+    }
+  } catch {}
+  return $sum
+}
+
 try {
   $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator
@@ -136,46 +234,46 @@ try {
     }
 
     'vss-status' {
-      $storageOut = (& vssadmin.exe list shadowstorage 2>&1 | Out-String)
-      $shadowsOut = (& vssadmin.exe list shadows 2>&1 | Out-String)
-      $rps = @()
-      try {
-        $rps = @(Get-ComputerRestorePoint -ErrorAction SilentlyContinue | ForEach-Object {
-          @{
-            sequenceNumber = $_.SequenceNumber
-            description    = $_.Description
-            creationTime   = [string]$_.CreationTime
-            type           = [string]$_.RestorePointType
-          }
-        })
-      } catch {}
-      Write-JobResult -Success $true -Message 'VSS telemetry gathered.' -Data @{
-        storageRaw    = $storageOut
-        shadowsRaw    = $shadowsOut
-        restorePoints = $rps
-      }
+      $vssData = Get-VssSnapshotPayload
+      Write-JobResult -Success $true -Message 'VSS telemetry gathered.' -Data $vssData
     }
 
     'vss-create-restore-point' {
       $desc = if ($params.description) { [string]$params.description } else { 'SystemCleanUpper Pre-Cleanup Checkpoint' }
-      # Sanitize description
       $desc = ($desc -replace '[^a-zA-Z0-9 _\-\.\(\)]', '').Trim()
       if (-not $desc) { $desc = 'SystemCleanUpper Checkpoint' }
       Enable-ComputerRestore -Drive "$($env:SystemDrive)\" -ErrorAction SilentlyContinue
-      Checkpoint-Computer -Description $desc -RestorePointType 'MODIFY_SETTINGS'
-      Write-JobResult -Success $true -Message "Created System Restore Point: $desc"
+      $warnMsg = ''
+      Checkpoint-Computer -Description $desc -RestorePointType 'MODIFY_SETTINGS' -WarningVariable warnMsg -ErrorAction Stop
+      $vssData = Get-VssSnapshotPayload
+      $msg = if ($warnMsg) { "Restore point request processed: $warnMsg" } else { "Created System Restore Point: $desc" }
+      Write-JobResult -Success $true -Message $msg -Data $vssData
     }
 
     'vss-delete-oldest' {
       $vol = if ($params.volume -match '^[A-Za-z]:$') { [string]$params.volume } else { $env:SystemDrive }
+      $before = Get-VssTotalUsedBytes
       $out = (& vssadmin.exe delete shadows /for=$vol /oldest /quiet 2>&1 | Out-String)
-      Write-JobResult -Success ($LASTEXITCODE -eq 0) -Message "Removed oldest shadow copy on $vol." -Output $out
+      $code = $LASTEXITCODE
+      Start-Sleep -Milliseconds 500
+      $after = Get-VssTotalUsedBytes
+      $saved = [math]::Max([long]0, $before - $after)
+      $vssData = Get-VssSnapshotPayload
+      $msg = if ($code -eq 0) { "Removed oldest shadow copy on $vol." } else { "vssadmin could not remove oldest shadow copy: $($out.Trim())" }
+      Write-JobResult -Success ($code -eq 0) -Message $msg -BytesReclaimed $saved -Output $out -Data $vssData
     }
 
     'vss-delete-all' {
       $vol = if ($params.volume -match '^[A-Za-z]:$') { [string]$params.volume } else { $env:SystemDrive }
+      $before = Get-VssTotalUsedBytes
       $out = (& vssadmin.exe delete shadows /for=$vol /all /quiet 2>&1 | Out-String)
-      Write-JobResult -Success ($LASTEXITCODE -eq 0) -Message "Cleared shadow copies on $vol." -Output $out
+      $code = $LASTEXITCODE
+      Start-Sleep -Milliseconds 500
+      $after = Get-VssTotalUsedBytes
+      $saved = [math]::Max([long]0, $before - $after)
+      $vssData = Get-VssSnapshotPayload
+      $msg = if ($code -eq 0) { "Cleared all shadow copies on $vol." } else { "vssadmin could not clear shadow copies: $($out.Trim())" }
+      Write-JobResult -Success ($code -eq 0) -Message $msg -BytesReclaimed $saved -Output $out -Data $vssData
     }
 
     'vss-resize' {
@@ -184,8 +282,23 @@ try {
       if ($maxSize -notmatch '^(\d+(GB|MB|%)|UNBOUNDED)$') {
         throw "Invalid maxSize format: $maxSize"
       }
+      $before = Get-VssTotalUsedBytes
       $out = (& vssadmin.exe resize shadowstorage /for=$vol /on=$vol /maxsize=$maxSize 2>&1 | Out-String)
-      Write-JobResult -Success ($LASTEXITCODE -eq 0) -Message "Resized VSS max storage on $vol to $maxSize." -Output $out
+      $code = $LASTEXITCODE
+      if ($code -ne 0) {
+        # If no shadowstorage association exists yet on this volume, add one
+        $out2 = (& vssadmin.exe add shadowstorage /for=$vol /on=$vol /maxsize=$maxSize 2>&1 | Out-String)
+        if ($LASTEXITCODE -eq 0) {
+          $code = 0
+          $out = $out2
+        }
+      }
+      Start-Sleep -Milliseconds 500
+      $after = Get-VssTotalUsedBytes
+      $saved = [math]::Max([long]0, $before - $after)
+      $vssData = Get-VssSnapshotPayload
+      $msg = if ($code -eq 0) { "Set VSS maximum storage cap on $vol to $maxSize." } else { "Failed to resize VSS cap ($maxSize): $($out.Trim())" }
+      Write-JobResult -Success ($code -eq 0) -Message $msg -BytesReclaimed $saved -Output $out -Data $vssData
     }
 
     'driverstore-delete' {

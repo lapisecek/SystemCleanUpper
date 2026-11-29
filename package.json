@@ -1,7 +1,7 @@
 {
   "name": "system-clean-upper",
   "productName": "SystemCleanUpper",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Precision Windows 10/11 system cleanup, forensic orphan reclamation, deep OS maintenance, and interactive disk space analyzer.",
   "author": "lapisecek",
   "license": "MIT",

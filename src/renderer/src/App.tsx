@@ -216,7 +216,15 @@ export default function App(): React.ReactElement {
     })
     try {
       const st = await window.systemCleaner.deep.getStatus({ runElevatedProbes: false })
-      setDeepStatus(st)
+      setDeepStatus((prev) => ({
+        ...st,
+        winSxS: !st.winSxS.analyzed && prev?.winSxS.analyzed ? prev.winSxS : st.winSxS,
+        vss: !st.vss.available && prev?.vss.available ? prev.vss : st.vss,
+        restorePoints:
+          st.restorePoints.length === 0 && (prev?.restorePoints.length ?? 0) > 0
+            ? prev!.restorePoints
+            : st.restorePoints
+      }))
     } catch (err) {
       notify('error', 'Deep Telemetry Error', String(err))
     } finally {
@@ -452,6 +460,17 @@ export default function App(): React.ReactElement {
         })
         try {
           const res = await window.systemCleaner.deep.execute(action, params)
+          if (res.vssData) {
+            setDeepStatus((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    vss: res.vssData!.vss,
+                    restorePoints: res.vssData!.restorePoints
+                  }
+                : prev
+            )
+          }
           notify(
             res.success ? 'success' : 'error',
             res.success ? 'Deep System Action Complete' : 'Action Failed',

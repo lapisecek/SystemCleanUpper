@@ -411,4 +411,8 @@ export interface DeepActionResult {
   bytesReclaimed?: number
   output?: string
   requiresElevation?: boolean
+  vssData?: {
+    vss: VssStatus
+    restorePoints: RestorePointInfo[]
+  }
 }

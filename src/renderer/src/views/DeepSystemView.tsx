@@ -14,7 +14,7 @@ import {
   Zap
 } from 'lucide-react'
 import type { DeepSystemStatus } from '@shared/types'
-import { formatBytes } from '@shared/format'
+import { formatBytes, formatDateTime } from '@shared/format'
 import { Button, SectionHeader, SurfaceCard } from '../components/UiPrimitives'
 
 interface DeepSystemViewProps {
@@ -173,27 +173,67 @@ export const DeepSystemView: React.FC<DeepSystemViewProps> = ({
               </span>
             </div>
             <p className="text-[12px] text-[#a6a6a1] mt-1.5">
-              Unbounded System Restore snapshots can stealthily occupy 20–150 GB inside System Volume Information.
+              Windows stores System Restore &amp; Previous Versions snapshots inside hidden System Volume Information.
+              Capping max storage keeps rollback protection active while preventing runaway growth.
             </p>
 
             {status?.vss.available ? (
-              <div className="mt-4 bg-[#0d0e0c] border border-[#232321] rounded-[6px] p-3 space-y-2 text-[12px] tabular-nums">
+              <div className="mt-4 bg-[#0d0e0c] border border-[#232321] rounded-[6px] p-3 space-y-2.5 text-[12px] tabular-nums">
                 {status.vss.volumes.length === 0 ? (
                   <div className="text-[#a6a6a1]">No active shadow storage allocations detected.</div>
                 ) : (
-                  status.vss.volumes.map((v) => (
-                    <div key={v.volume} className="flex items-center justify-between">
-                      <span className="text-[#faf8f9] font-medium">{v.volume} Shadow Storage</span>
-                      <span className="text-[#d6d6d5]">
-                        Used {formatBytes(v.usedBytes)} / Max{' '}
-                        {v.maxUnbounded ? 'UNBOUNDED' : v.maxBytes ? formatBytes(v.maxBytes) : '—'}
-                      </span>
-                    </div>
-                  ))
+                  status.vss.volumes.map((v) => {
+                    const pct =
+                      !v.maxUnbounded && v.maxBytes && v.maxBytes > 0
+                        ? Math.min(100, (v.usedBytes / v.maxBytes) * 100)
+                        : null
+                    return (
+                      <div key={v.volume} className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[#faf8f9] font-medium">{v.volume} Shadow Storage</span>
+                          <span className="text-[#d6d6d5]">
+                            Used <strong className="text-[#faf8f9] font-medium">{formatBytes(v.usedBytes)}</strong> / Max{' '}
+                            <strong className="text-[#f0c45a] font-medium">
+                              {v.maxUnbounded ? 'Unbounded' : v.maxBytes ? formatBytes(v.maxBytes) : '—'}
+                            </strong>
+                          </span>
+                        </div>
+                        {pct !== null && (
+                          <div className="h-1.5 w-full bg-[#1e1f1c] rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all duration-300 ${
+                                pct >= 85 ? 'bg-[#f0c45a]' : 'bg-[#ece8df]'
+                              }`}
+                              style={{ width: `${Math.max(2, pct)}%` }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })
                 )}
-                <div className="text-[#a6a6a1] pt-1 border-t border-[#1e1f1c]">
-                  {status.vss.shadows.length} shadow snapshot(s) · {status.restorePoints.length} restore point(s)
+
+                <div className="text-[#a6a6a1] pt-1.5 border-t border-[#1e1f1c] flex items-center justify-between">
+                  <span>
+                    {status.vss.shadows.length} shadow snapshot(s) · {status.restorePoints.length} restore point(s)
+                  </span>
+                  {status.vss.volumes[0]?.allocatedBytes ? (
+                    <span className="text-[11px] text-[#8a8a85]">
+                      Allocated {formatBytes(status.vss.volumes[0].allocatedBytes)}
+                    </span>
+                  ) : null}
                 </div>
+
+                {status.restorePoints.length > 0 && (
+                  <div className="pt-1.5 border-t border-[#1e1f1c] space-y-1 max-h-[84px] overflow-y-auto">
+                    {status.restorePoints.slice(0, 6).map((rp) => (
+                      <div key={rp.sequenceNumber} className="flex items-center justify-between gap-3 text-[11px]">
+                        <span className="text-[#d6d6d5] truncate">{rp.description || `Restore Point #${rp.sequenceNumber}`}</span>
+                        <span className="text-[#8a8a85] shrink-0">{formatDateTime(rp.creationTime)}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="mt-4 bg-[#0d0e0c] border border-[#232321] rounded-[6px] p-3 text-[12px] text-[#a6a6a1]">
@@ -227,10 +267,14 @@ export const DeepSystemView: React.FC<DeepSystemViewProps> = ({
               onChange={(e) => setVssCap(e.target.value)}
               className="h-7 bg-[#0a0a09] border border-[#32322f] rounded-[6px] px-2 text-[12px] text-[#faf8f9]"
             >
+              <option value="3GB">Cap 3 GB</option>
               <option value="5GB">Cap 5 GB</option>
               <option value="10GB">Cap 10 GB</option>
               <option value="20GB">Cap 20 GB</option>
+              <option value="50GB">Cap 50 GB</option>
               <option value="5%">Cap 5%</option>
+              <option value="10%">Cap 10%</option>
+              <option value="UNBOUNDED">Unbounded</option>
             </select>
             <Button
               variant="amber"
@@ -240,16 +284,34 @@ export const DeepSystemView: React.FC<DeepSystemViewProps> = ({
                 onExecuteDeepAction(
                   'vss-resize',
                   { volume: 'C:', maxSize: vssCap },
-                  `Cap VSS Shadow Storage to ${vssCap}?`,
-                  `Sets maximum Volume Shadow Storage on C: to ${vssCap} via vssadmin resize shadowstorage. Windows will automatically trim older snapshots beyond this limit.`
+                  `Set VSS Storage Cap to ${vssCap}?`,
+                  `Sets maximum Volume Shadow Storage on C: to ${vssCap} via vssadmin resize shadowstorage. Windows will automatically trim older snapshots if current usage exceeds this cap.`
                 )
               }
             >
               Apply Cap
             </Button>
             <Button
+              variant="secondary"
+              size="sm"
+              disabled={status?.vss.available && status.vss.shadows.length === 0}
+              loading={busyAction === 'vss-delete-oldest'}
+              onClick={() =>
+                onExecuteDeepAction(
+                  'vss-delete-oldest',
+                  { volume: 'C:' },
+                  'Delete Oldest Shadow Copy on C:?',
+                  'Removes only the oldest System Restore snapshot on C: while keeping newer restore points intact.',
+                  true
+                )
+              }
+            >
+              Delete Oldest
+            </Button>
+            <Button
               variant="danger"
               size="sm"
+              disabled={status?.vss.available && status.vss.shadows.length === 0}
               loading={busyAction === 'vss-delete-all'}
               onClick={() =>
                 onExecuteDeepAction(
@@ -261,7 +323,7 @@ export const DeepSystemView: React.FC<DeepSystemViewProps> = ({
                 )
               }
             >
-              Purge Shadows
+              Purge All
             </Button>
           </div>
         </SurfaceCard>

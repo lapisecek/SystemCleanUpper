@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { runDiskAnalysis } from '../src/main/engines/diskAnalyzer'
 import { findDuplicateFiles } from '../src/main/engines/fileHunters'
-import { getDeepSystemStatus } from '../src/main/engines/deepSystem'
+import { getDeepSystemStatus, parseHumanBytes } from '../src/main/engines/deepSystem'
 import { listStartupEntries } from '../src/main/engines/startupManager'
 
 describe('Compiled Worker Threads & Live Read-Only Engine Verification', () => {
@@ -61,5 +61,19 @@ describe('Compiled Worker Threads & Live Read-Only Engine Verification', () => {
     const entries = await listStartupEntries()
     expect(Array.isArray(entries)).toBe(true)
     expect(entries.length).toBeGreaterThan(0)
+  })
+
+  it('parses European comma-decimal and US dot-decimal Windows CLI byte strings accurately', () => {
+    const GB = 1024 ** 3
+    const MB = 1024 ** 2
+    // The exact regression case from Czech/European Windows vssadmin output:
+    expect(parseHumanBytes('4,06 GB')).toBe(Math.round(4.06 * GB))
+    expect(parseHumanBytes('5,00 GB')).toBe(5 * GB)
+    expect(parseHumanBytes('1.234,50 MB')).toBe(Math.round(1234.5 * MB))
+    expect(parseHumanBytes('1\u00A0234,50 MB')).toBe(Math.round(1234.5 * MB))
+    // Standard English / US formats:
+    expect(parseHumanBytes('4.06 GB')).toBe(Math.round(4.06 * GB))
+    expect(parseHumanBytes('1,234.50 MB')).toBe(Math.round(1234.5 * MB))
+    expect(parseHumanBytes('1,024 KB')).toBe(1024 * 1024)
   })
 })

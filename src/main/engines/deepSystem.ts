@@ -20,10 +20,35 @@ import { isProcessElevated, runElevatedJob, runPowerShell } from '../core/elevat
 import { safeMeasurePath, toLongPath } from '../core/safetyGuard'
 import type { AuditLogStore } from '../core/auditLog'
 
-function parseHumanBytes(raw: string): number {
-  const m = raw.trim().match(/([\d.,]+)\s*(B|KB|MB|GB|TB)/i)
+export function parseHumanBytes(raw: string): number {
+  const m = raw.trim().match(/([\d\s\u00A0.,]+)\s*(TB|GB|MB|KB|B)\b/i)
   if (!m) return 0
-  const num = parseFloat(m[1].replace(/,/g, ''))
+
+  // Strip regular & non-breaking spaces used as thousands grouping in Czech/French/etc.
+  let numStr = m[1].replace(/[\s\u00A0]+/g, '')
+  const hasComma = numStr.includes(',')
+  const hasDot = numStr.includes('.')
+
+  if (hasComma && hasDot) {
+    // Whichever separator appears last is the decimal separator
+    if (numStr.lastIndexOf(',') > numStr.lastIndexOf('.')) {
+      numStr = numStr.replace(/\./g, '').replace(',', '.')
+    } else {
+      numStr = numStr.replace(/,/g, '')
+    }
+  } else if (hasComma) {
+    // Single comma with 1-2 trailing digits (e.g. "4,06" or "5,00" on European Windows) is a decimal comma.
+    // Multiple commas or comma followed by exactly 3 digits (e.g. "1,024") is a thousands separator.
+    const parts = numStr.split(',')
+    if (parts.length === 2 && parts[1].length !== 3) {
+      numStr = `${parts[0]}.${parts[1]}`
+    } else {
+      numStr = numStr.replace(/,/g, '')
+    }
+  }
+
+  const num = parseFloat(numStr)
+  if (!Number.isFinite(num)) return 0
   const unit = m[2].toUpperCase()
   const mult: Record<string, number> = {
     B: 1,
@@ -33,6 +58,43 @@ function parseHumanBytes(raw: string): number {
     TB: 1024 ** 4
   }
   return Math.round(num * (mult[unit] ?? 1))
+}
+
+interface RawVssPayload {
+  volumes?: VssVolumeInfo[]
+  shadows?: VssShadowItem[]
+  restorePoints?: RestorePointInfo[]
+  storageRaw?: string
+  shadowsRaw?: string
+}
+
+function buildVssStatusFromPayload(payload: RawVssPayload): { vss: VssStatus; restorePoints: RestorePointInfo[] } {
+  const restorePoints = Array.isArray(payload.restorePoints) ? payload.restorePoints : []
+  // Prefer exact locale-independent Win32_ShadowStorage WMI byte counts whenever present
+  if (Array.isArray(payload.volumes) && payload.volumes.length > 0) {
+    const volumes: VssVolumeInfo[] = payload.volumes.map((v) => ({
+      volume: v.volume || 'C:',
+      usedBytes: Number(v.usedBytes) || 0,
+      allocatedBytes: Number(v.allocatedBytes) || 0,
+      maxBytes: v.maxUnbounded || v.maxBytes === null ? null : Number(v.maxBytes) || 0,
+      maxUnbounded: Boolean(v.maxUnbounded)
+    }))
+    const shadows: VssShadowItem[] = Array.isArray(payload.shadows) ? payload.shadows : []
+    return {
+      vss: {
+        available: true,
+        requiresElevation: false,
+        totalUsedBytes: volumes.reduce((s, v) => s + v.usedBytes, 0),
+        volumes,
+        shadows
+      },
+      restorePoints
+    }
+  }
+
+  // Fallback to locale-safe vssadmin text parser if WMI returned empty
+  const parsed = parseVssData(payload.storageRaw || '', payload.shadowsRaw || '')
+  return { vss: parsed, restorePoints }
 }
 
 function parseDismOutput(raw: string): WinSxSStatus {
@@ -436,15 +498,12 @@ export async function getDeepSystemStatus(options: { runElevatedProbes?: boolean
   let restorePoints: RestorePointInfo[] = []
 
   if (elevated || options.runElevatedProbes) {
-    const vssJob = await runElevatedJob<{
-      storageRaw: string
-      shadowsRaw: string
-      restorePoints: RestorePointInfo[]
-    }>({ action: 'vss-status' }, 60000)
+    const vssJob = await runElevatedJob<RawVssPayload>({ action: 'vss-status' }, 60000)
 
     if (vssJob.success && vssJob.data) {
-      vss = parseVssData(vssJob.data.storageRaw || '', vssJob.data.shadowsRaw || '')
-      restorePoints = vssJob.data.restorePoints || []
+      const built = buildVssStatusFromPayload(vssJob.data)
+      vss = built.vss
+      restorePoints = built.restorePoints
     } else {
       vss.error = vssJob.message
     }
@@ -487,11 +546,7 @@ export async function analyzeWinSxS(): Promise<WinSxSStatus> {
 }
 
 export async function inspectVssElevated(): Promise<{ vss: VssStatus; restorePoints: RestorePointInfo[] }> {
-  const res = await runElevatedJob<{
-    storageRaw: string
-    shadowsRaw: string
-    restorePoints: RestorePointInfo[]
-  }>({ action: 'vss-status' }, 60000)
+  const res = await runElevatedJob<RawVssPayload>({ action: 'vss-status' }, 60000)
 
   if (!res.success || !res.data) {
     return {
@@ -506,10 +561,7 @@ export async function inspectVssElevated(): Promise<{ vss: VssStatus; restorePoi
       restorePoints: []
     }
   }
-  return {
-    vss: parseVssData(res.data.storageRaw || '', res.data.shadowsRaw || ''),
-    restorePoints: res.data.restorePoints || []
-  }
+  return buildVssStatusFromPayload(res.data)
 }
 
 export async function executeDeepAction(
@@ -581,12 +633,22 @@ export async function executeDeepAction(
     summary: res.message
   })
 
+  let vssData: { vss: VssStatus; restorePoints: RestorePointInfo[] } | undefined
+  if (
+    action.startsWith('vss-') &&
+    res.data &&
+    typeof res.data === 'object'
+  ) {
+    vssData = buildVssStatusFromPayload(res.data as RawVssPayload)
+  }
+
   return {
     success: res.success,
     action,
     message: res.message,
     bytesReclaimed: res.bytesReclaimed ?? 0,
     output: res.output,
-    requiresElevation: res.cancelled
+    requiresElevation: res.cancelled,
+    vssData
   }
 }

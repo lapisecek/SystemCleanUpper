@@ -189,7 +189,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="pt-4 border-t border-[#232321] flex items-center justify-between text-[12px] text-[#a6a6a1]">
             <div>
-              <div className="text-[#faf8f9] font-medium">SystemCleanUpper v1.1.0</div>
+              <div className="text-[#faf8f9] font-medium">SystemCleanUpper v1.1.1</div>
               <div>100% Offline · Open Source (MIT) · Built by lapisecek</div>
             </div>
             <Button
